@@ -41,14 +41,19 @@ This system is designed to backtest a specific momentum-based investment strateg
     This creates a `venv` and installs dependencies.
 
 ### Usage
-To run a standardized simulation (Dry Run):
-1.  **Run Simulation Script**:
-    Double-click `run_simulation.bat` or run in terminal:
+**1. Default Dry Run (Fast Verification)**
+    Runs a small subset (top 50 symbols) for 60 days with 1 simulation. Good for testing logic.
     ```cmd
     .\run_simulation.bat
     ```
-2.  **Check Results**:
-    The simulation report will be saved to `logs/simulation_report.csv`.
+    (Report: `logs/simulation_report_dry.csv`)
+
+**2. Full Scale Simulation**
+    Runs the entire master list for 252 days with 1000 simulations. **Takes hours.**
+    ```cmd
+    .\run_full_simulation.bat
+    ```
+    (Report: `logs/simulation_report_full.csv`)
 
 ### Configuration
 *   **Universe Inputs**: Place/Update CSV files in `universe/`.
