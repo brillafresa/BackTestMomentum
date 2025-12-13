@@ -138,13 +138,16 @@ class StrategyEngine:
 
         # Condition 2: Liquidity Check (Lowest FMS)
         # Trigger: If cash is insufficient for daily buys.
-        if cash_balance < buy_capital_needed:
+        # Condition 2: Liquidity Check (Lowest FMS)
+        # Trigger: If cash is insufficient for daily buys.
+        
+        # We need to iteratively "kill" accumulating positions until cash_balance >= buy_capital_needed
+        # or we run out of accumulating positions.
+        
+        while cash_balance < buy_capital_needed and len(potential_buys) > 0:
              # Need to liquidate lowest FMS
              # Sort accumulating positions by FMS (asc)
              # We need FMS for current holdings.
-             
-             # holdings_fms: map ticker -> fms
-             # We can get from universe_fms if present, else calculate or assume lowest if missing
              
              sorted_holdings = []
              for ticker in potential_buys:
@@ -180,6 +183,15 @@ class StrategyEngine:
                  p.liquidation_start_total_val = p.shares * price
                  p.liquidation_start_shares = p.shares
                  p.liquidation_days_passed = 0
+                 
+                 # Remove from potential_buys so we don't buy it, and don't loop it again
+                 if victim_ticker in potential_buys:
+                     potential_buys.remove(victim_ticker)
+                     buy_capital_needed -= self.daily_buy_amount # Reduce need
+             else:
+                 # No suitable victim found (e.g. all remaining have FMS -999 but > EMA20)
+                 # Break loop to avoid infinite loop
+                 break
 
         # 3. Generate Orders for positions
         
