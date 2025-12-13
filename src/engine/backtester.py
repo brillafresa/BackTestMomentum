@@ -81,6 +81,11 @@ class Backtester:
             
             # 6. Recording
             self.record_state(date, data_map)
+            
+            # Daily Log
+            current_equity = self.history[-1]['equity']
+            return_pct = (current_equity - self.capital) / self.capital * 100
+            logger.info(f"[{date.date()}] Equity: {current_equity:,.0f} KRW | Return: {return_pct:.2f}%")
 
     def execute_orders(self, orders: List[Order], execute_date: pd.Timestamp):
         for order in orders:
