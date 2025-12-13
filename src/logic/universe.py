@@ -104,16 +104,16 @@ class UniverseSimulator:
             if avg_volume < 300000:
                 continue
 
-            # Perf Quarter > 10% (>= 0.10) approx 63 days
+            # Perf Quarter > 0% (>= 0.0) approx 63 days
             price_q_ago = df['Close'].iloc[current_idx-63]
             perf_q = (close_price / price_q_ago) - 1.0
-            if perf_q < 0.10:
+            if perf_q < 0.0:
                 continue
 
-            # Perf Half > 20% (>= 0.20) approx 126 days
+            # Perf Half > 0% (>= 0.0) approx 126 days
             price_h_ago = df['Close'].iloc[current_idx-126]
             perf_h = (close_price / price_h_ago) - 1.0
-            if perf_h < 0.20:
+            if perf_h < 0.0:
                 continue
 
             # Price > SMA50
