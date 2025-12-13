@@ -51,13 +51,26 @@ with st.sidebar:
     
     # 1. Start Button (Simplified Label)
     if st.button("🚀 시작"):
-        run_simulation("run_full_simulation.bat")
+        # Cross-platform execution
+        cmd = [sys.executable, "src/main.py", "--full"]
+        try:
+            p = subprocess.Popen(cmd)
+            st.session_state.process = p
+            st.success(f"시뮬레이션 시작: {' '.join(cmd)}")
+        except Exception as e:
+            st.error(f"시뮬레이션 시작 실패: {e}")
         
     if st.session_state.process:
         if st.session_state.process.poll() is None:
             st.info("🟢 실행 중...")
             if st.button("⏹ 중지"):
-               subprocess.run(f"taskkill /F /PID {st.session_state.process.pid} /T", shell=True)
+               # Cross-platform kill
+               p = st.session_state.process
+               if sys.platform == "win32":
+                   subprocess.run(f"taskkill /F /PID {p.pid} /T", shell=True)
+               else:
+                   p.terminate() # Linux/Unix
+               
                st.session_state.process = None
                st.warning("중지됨.")
         else:
