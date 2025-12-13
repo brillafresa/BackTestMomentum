@@ -51,8 +51,24 @@ with st.sidebar:
     
     # 1. Start Button (Simplified Label)
     if st.button("🚀 시작"):
+        # 0. Force Kill existing simulations (Zombie processes)
+        # Check for 'src.main' in command line
+        try:
+             if sys.platform == "win32":
+                  # Windows: Use wmic to find python processes running src.main and kill them
+                  # This avoids killing the Streamlit server (which is also python) unless it matches
+                  os.system("wmic process where \"CommandLine like '%src.main%'\" call terminate > nul 2>&1")
+             else:
+                  # Linux/Mac
+                  os.system("pkill -f src.main")
+             
+             time.sleep(1) # Wait for cleanup
+        except Exception as e:
+             st.warning(f"기존 프로세스 정리 중 오류 (무시됨): {e}")
+
         # Cross-platform execution
-        cmd = [sys.executable, "src/main.py", "--full"]
+        # Use -m src.main to ensure absolute imports work
+        cmd = [sys.executable, "-m", "src.main", "--full"]
         try:
             p = subprocess.Popen(cmd)
             st.session_state.process = p
@@ -140,8 +156,60 @@ if start_date_str and end_date_str:
     x_range = [start_date_str, end_date_str]
 
 with c1:
-    fig_eq = px.line(df_hist, x='date', y='equity', title='자산 추이', markers=False)
-    fig_eq.update_layout(height=350, margin=dict(l=20, r=20, t=40, b=20))
+    # Prepare Data for Return Curve
+    # Calculate Strategy Return
+    initial_equity = df_hist['equity'].iloc[0]
+    df_hist['strategy_return'] = (df_hist['equity'] / initial_equity) - 1.0
+    
+    # Calculate Benchmark (VOO) Return if available
+    has_benchmark = 'benchmark_price' in df_hist.columns and df_hist['benchmark_price'].notnull().any()
+    if has_benchmark:
+        # Normalize VOO to start at 0%
+        first_valid_idx = df_hist['benchmark_price'].first_valid_index()
+        if first_valid_idx is not None:
+             base_price = df_hist.loc[first_valid_idx, 'benchmark_price']
+             df_hist['voo_return'] = (df_hist['benchmark_price'] / base_price) - 1.0
+        else:
+             df_hist['voo_return'] = 0.0
+    
+    # Plotting
+    fig_eq = go.Figure()
+    
+    # Strategy Line
+    fig_eq.add_trace(go.Scatter(x=df_hist['date'], y=df_hist['strategy_return'], 
+                                mode='lines', name='전략 (My Strategy)'))
+    
+    # VOO Line
+    if has_benchmark:
+        fig_eq.add_trace(go.Scatter(x=df_hist['date'], y=df_hist['voo_return'], 
+                                    mode='lines', name='VOO (Benchmark)', line=dict(dash='dot')))
+
+    # Layout
+    title_text = '수익률 추이 (Log Scale)'
+    fig_eq.update_layout(title=title_text, height=350, margin=dict(l=20, r=20, t=40, b=20),
+                         yaxis_tickformat='.1%', hovermode="x unified")
+    
+    # Log Scale Toggle or Hardcode? User requested Log Scale.
+    # Log scale for Percentage data (which can be negative) is tricky with Plotly 'log'.
+    # Standard practice for Log Returns is plotting ln(Wealth). 
+    # Or just plotting Equity Value in Log Scale.
+    # User asked for "Return Curve" AND "Log Scale".
+    # Log scale on percentages (0.1, -0.05) is impossible if negative.
+    # Interpretation: Plot "Growth of $1" or Index Value (100 base) in Log Scale.
+    # Let's use Base 100 Index.
+    
+    df_hist['strategy_index'] = (1 + df_hist['strategy_return']) * 100
+    if has_benchmark:
+        df_hist['voo_index'] = (1 + df_hist['voo_return']) * 100
+        
+    fig_eq = go.Figure()
+    fig_eq.add_trace(go.Scatter(x=df_hist['date'], y=df_hist['strategy_index'], mode='lines', name='전략 (Base 100)'))
+    if has_benchmark:
+        fig_eq.add_trace(go.Scatter(x=df_hist['date'], y=df_hist['voo_index'], mode='lines', name='VOO (Base 100)', line=dict(dash='dot')))
+        
+    fig_eq.update_layout(title='성장 곡선 (Log Scale, Base 100)', height=350, margin=dict(l=20, r=20, t=40, b=20),
+                         yaxis_type="log", hovermode="x unified")
+
     if x_range:
         fig_eq.update_xaxes(range=x_range)
     st.plotly_chart(fig_eq, use_container_width=True, key=f"chart_eq_{len(history)}")

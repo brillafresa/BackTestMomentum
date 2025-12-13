@@ -19,13 +19,15 @@ class Backtester:
                  start_date: pd.Timestamp, 
                  end_date: pd.Timestamp, 
                  initial_capital: float = 100_000_000,
-                 storage: StorageManager = None):
+                 storage: StorageManager = None,
+                 benchmark_data: pd.DataFrame = None):
         self.start_date = start_date
         self.end_date = end_date
         self.capital = initial_capital
         self.cash = initial_capital
         self.positions: Dict[str, Position] = {} # ticker -> Position
         self.storage = storage
+        self.benchmark_data = benchmark_data
         self.universe_sim = UniverseSimulator(storage)
         self.strategy = StrategyEngine()
         self.history: List[Dict] = []
@@ -35,7 +37,9 @@ class Backtester:
         
         # Dashboard Support
         self.log_dir = "logs"
-        os.makedirs(self.log_dir, exist_ok=True)
+        self.log_dir = "logs"
+        self.snapshot_dir = os.path.join(self.log_dir, "snapshots")
+        os.makedirs(self.snapshot_dir, exist_ok=True)
         self.state_file = os.path.join(self.log_dir, "simulation_state.json")
         self.daily_events = {
             "new_buys": [],         # List of {ticker, amount}
@@ -116,7 +120,13 @@ class Backtester:
 
             # 6. Recording & JSON Stream
             self.record_state(date, data_map)
+            # 6. Recording & JSON Stream
+            self.record_state(date, data_map)
             self.write_simulation_state(date)
+            
+            # 7. Snapshot (If events occurred)
+            if any(self.daily_events.values()):
+                self.write_snapshot(date)
             
             # Daily Log to Console
             current_equity = self.history[-1]['equity']
@@ -240,6 +250,22 @@ class Backtester:
             'holdings': holdings_list,
             'events': self.daily_events.copy()
         })
+        
+        # Add Benchmark Price
+        if self.benchmark_data is not None and not self.benchmark_data.empty:
+            # Find price at or before date
+            try:
+                # Use asof or simple loc if guaranteed index
+                # Assuming benchmark_data index is datetime
+                # Use searchsorted/get_indexer for safety or reindex prior
+                # Simple approach: loc with nearest logic (method='ffill') doesn't work on single loc
+                # Use asof logic manually:
+                idx = self.benchmark_data.index.get_indexer([date], method='ffill')[0]
+                if idx != -1:
+                    voo_price = self.benchmark_data.iloc[idx]['Close'] # Assuming Close exists
+                    self.history[-1]['benchmark_price'] = float(voo_price)
+            except Exception as e:
+                pass
 
     def write_simulation_state(self, current_date):
         """Serialize history to JSON for dashboard"""
@@ -263,3 +289,23 @@ class Backtester:
                 json.dump(state, f, default=default_serializer, indent=2)
         except Exception as e:
             logger.error(f"Failed to write simulation state: {e}")
+
+    def write_snapshot(self, date):
+        """Write a snapshot of the current state for event analysis."""
+        snapshot_file = os.path.join(self.snapshot_dir, f"snapshot_{date.strftime('%Y-%m-%d')}.json")
+        
+        # We can dump the last history item + maybe extra FMS info?
+        # For now, just dumping the history record is sufficient as it contains 'events' and 'holdings'
+        data = self.history[-1].copy()
+        
+        # Serialize
+        def default_serializer(obj):
+            if isinstance(obj, (pd.Timestamp, pd.DatetimeIndex)):
+                return obj.strftime('%Y-%m-%d')
+            return str(obj)
+            
+        try:
+            with open(snapshot_file, 'w', encoding='utf-8') as f:
+                json.dump(data, f, default=default_serializer, indent=2)
+        except Exception as e:
+            logger.error(f"Failed to write snapshot: {e}")
