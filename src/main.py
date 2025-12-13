@@ -13,17 +13,24 @@ logger = logging.getLogger(__name__)
 def prepare_data(master_list, storage):
     """
     Pre-fetch data for the master list into storage if not exists.
-    For dry-run, we might want to just fetch a few.
     """
     fetcher = DataFetcher()
     
-    # For testing, let's just pick top 50 symbols to avoid massive download
-    # In real usage, we'd fetch all (8000+).
-    subset = master_list[:50]
-    logger.info(f"Preparing data for {len(subset)} symbols (subset for dry-run)...")
+    # Use FULL master list now
+    subset = master_list
+    logger.info(f"Preparing data for {len(subset)} symbols (FULL LIST)...")
     
+    # In a full run, we might want to paralellize or just let it run.
+    # Since DataFetcher has backoff, it might take long serially.
+    # But for now, we stick to serial to be safe and robust as requested.
+    
+    count = 0
     for ticker in subset:
         if not storage.exists(ticker):
+            count += 1
+            if count % 10 == 0:
+                logger.info(f"Fetching progress: {count}/{len(subset)}")
+            
             logger.info(f"Fetching {ticker}...")
             df = fetcher.fetch_history(ticker, period="10y") # Ensure we have enough history
             if not df.empty:
@@ -34,8 +41,12 @@ def prepare_data(master_list, storage):
     return subset
 
 def main():
-    logger.info("Starting Event-Driven Backtesting System (Dry Run)...")
+    logger.info("Starting Event-Driven Backtesting System (Full Scale)...")
     
+    # Ensure logs dir exists
+    if not os.path.exists("logs"):
+        os.makedirs("logs")
+
     # Setup components
     loader = SymbolLoader(".")
     storage = StorageManager("data")
@@ -44,24 +55,25 @@ def main():
     master_list = loader.get_master_list()
     logger.info(f"Loaded {len(master_list)} symbols in Master List.")
     
-    # Prepare Data (subset for quick verification)
+    # Prepare Data
     valid_subset = prepare_data(master_list, storage)
     
     # Run Monte Carlo
-    # Short duration for test
+    # Full scale: 1000 iter
     runner = MonteCarloRunner(storage, valid_subset)
     
-    logger.info("Running Monte Carlo Simulation (1 run, 60 days)...")
-    runner.run(n_simulations=1, days_per_sim=60)
+    logger.info("Running Monte Carlo Simulation (1000 runs, 252 days)...")
+    runner.run(n_simulations=1000, days_per_sim=252, output_file="logs/simulation_report.csv")
     
-    # Report
+    # Final Report (Redundant if incremental works, but safe)
     report = runner.get_report()
-    print("\n--- Simulation Report ---")
+    print("\n--- Final Simulation Report ---")
     print(report)
     
+    # Saved incrementally, but save again to verify
     if not report.empty:
-        report.to_csv("logs/simulation_report.csv")
-        logger.info("Report saved to logs/simulation_report.csv")
+        report.to_csv("logs/simulation_report_final.csv")
+        logger.info("Final report saved to logs/simulation_report_final.csv")
 
 if __name__ == "__main__":
     main()

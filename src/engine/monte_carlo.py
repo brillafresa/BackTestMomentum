@@ -3,7 +3,8 @@ import pandas as pd
 import numpy as np
 import random
 import logging
-from typing import List, Dict
+import os
+from typing import List, Dict, Optional
 from src.engine.backtester import Backtester
 from src.data.storage import StorageManager
 from src.data.loader import SymbolLoader
@@ -16,13 +17,8 @@ class MonteCarloRunner:
         self.master_list = master_list
         self.results = []
 
-    def run(self, n_simulations: int = 10, days_per_sim: int = 252):
+    def run(self, n_simulations: int = 10, days_per_sim: int = 252, output_file: Optional[str] = None):
         # Determine valid date range
-        # We need a start date such that update can run for 'days_per_sim'
-        # Check coverage of master list? Or just assume 2010-2024
-        # Let's check a few major tickers to find common range?
-        # Or just pick random dates and if data is missing, the backtester handles it (gracefully empty).
-        
         start_year = 2015
         end_year = 2024
         
@@ -49,6 +45,15 @@ class MonteCarloRunner:
             bt.run()
             
             self.collect_metrics(bt.history)
+            
+            # Incremental Save
+            if output_file:
+                try:
+                    df_res = pd.DataFrame(self.results)
+                    df_res.to_csv(output_file, index=True)
+                    logger.info(f"Intermediate result saved to {output_file}")
+                except Exception as e:
+                    logger.error(f"Failed to save intermediate result: {e}")
             
     def collect_metrics(self, history: List[Dict]):
         if not history:
