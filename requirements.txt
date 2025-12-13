@@ -1,0 +1,7 @@
+pandas
+numpy
+yfinance
+pytz
+scipy
+fastparquet
+pytest

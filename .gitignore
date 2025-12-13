@@ -1,0 +1,19 @@
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.env
+
+# Data
+/data/
+logs/
+scan_results/
+
+# Editor
+.vscode/
+.idea/
+
+# User specific
+universe_last_updated.txt

@@ -1,0 +1,21 @@
+# Project Context
+This is an Event-Driven Backtesting System for a momentum strategy. It uses Python with Pandas, standard yfinance, and local Parquet caching.
+
+# Core Principles
+- **Data Integrity**: Always use `DataFetcher` with backoff. Do not hammer APIs. Check `data/` cache first via `StorageManager`.
+- **Event-Driven**: The `Backtester` loop drives everything day-by-day. Do not look ahead.
+- **Dynamic Universe**: The universe is NOT static. It changes daily based on `UniverseSimulator`.
+- **Filesystem**:
+    - Input CSVs are in `universe/`.
+    - Outputs go to `logs/`.
+    - Source code is in `src/`.
+
+# Coding Standards
+- Use Python PEP8.
+- Use Type Hints (`typing.List`, `typing.Dict`, etc).
+- Use `pathlib` or `os.path` for cross-platform compatibility.
+- Ensure `requirements.txt` is up to date.
+
+# Commands
+- Setup: `.\setup_env.bat`
+- Run: `.\run_simulation.bat`

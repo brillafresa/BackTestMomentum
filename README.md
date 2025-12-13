@@ -1,0 +1,69 @@
+# Event-Driven Momentum Backtesting System
+
+A sophisticated backtesting system simulating a "Daily Installment Buying & Selling" strategy using Monte Carlo methods.
+
+## Overview
+This system is designed to backtest a specific momentum-based investment strategy. It features:
+*   **Dynamic Universe Regeneration**: Reconstructs the investment universe historically based on Finviz-like filters (Price, Volume, SMA, etc.).
+*   **Robust Data Fetching**: Handles throttling and errors with exponential backoff and localized Parquet caching.
+*   **Event-Driven Engine**: Simulates daily trading, position management, and risk controls (Stop Loss, Trailing Stop) with mark-to-market accuracy.
+*   **Monte Carlo Simulation**: Validates strategy robustness by running simulations across randomized timeframes.
+
+## Project Structure
+```
+├── data/               # Local cache for OHLCV data (Parquet)
+├── logs/               # Simulation reports and logs
+├── src/                # Source code
+│   ├── data/           # Data fetching and storage
+│   ├── logic/          # Core strategy and universe logic
+│   ├── engine/         # Backtester and Monte Carlo runner
+│   └── main.py         # Entry point
+├── universe/           # Input universe/watchlist CSV files
+├── venv/               # Python virtual environment
+├── requirements.txt    # Dependencies
+├── setup_env.bat       # Setup script (Windows)
+└── run_simulation.bat # Execution script (Windows)
+```
+
+## Getting Started
+
+### Prerequisites
+*   Windows OS (PowerShell/CMD)
+*   Python 3.8+
+
+### Installation
+1.  **Clone the repository**.
+2.  **Run Setup Script**:
+    Double-click `setup_env.bat` or run in terminal:
+    ```cmd
+    .\setup_env.bat
+    ```
+    This creates a `venv` and installs dependencies.
+
+### Usage
+To run a standardized simulation (Dry Run):
+1.  **Run Simulation Script**:
+    Double-click `run_simulation.bat` or run in terminal:
+    ```cmd
+    .\run_simulation.bat
+    ```
+2.  **Check Results**:
+    The simulation report will be saved to `logs/simulation_report.csv`.
+
+### Configuration
+*   **Universe Inputs**: Place/Update CSV files in `universe/`.
+    *   `screened_universe.csv`
+    *   `korean_universe.csv`
+    *   `watchlist_free.csv`
+*   **Simulation Parameters**: Edit `src/main.py` to change:
+    *   `days_per_sim`: Duration of simulation.
+    *   `n_simulations`: Number of Monte Carlo runs.
+    *   `subset`: Symbol limit (remove slicing for full run).
+
+## Strategy Logic
+The strategy implements:
+1.  **Accumulation**: Daily installment buying of top FMS stocks.
+2.  **Liquidation**: Value-based selling rules.
+3.  **Risk Management**:
+    *   Hard Stop: -7%
+    *   Trailing Stop: +7% activation, -7% trail (triggers 50% sell & position reset).
