@@ -34,6 +34,7 @@ class Order:
     quantity: int # Number of shares
     status: str = "PENDING"
     reason: str = ""
+    execution_price: Optional[float] = None # If set, execute immediately at this price (Intraday Stop)
 
 class StrategyEngine:
     def __init__(self, daily_buy_amount: float = 100000.0, max_positions: int = 20):
@@ -58,57 +59,60 @@ class StrategyEngine:
         # 1. Update Position Stats & Check Stops (Risk Management)
         # Stops apply to ALL holdings. Priority over other rules.
         
-        # We need "Next Day Open" for execution usually, but decision is made on "Current Close" (after market).
-        # Simulation: We are at Day T Close. We decide orders for T+1 Open.
+        positions_to_close_intraday = []
         
         for p in list(positions.values()):
             df = data_map.get(p.ticker)
             if df is None or df.empty:
                 continue
             
-            # Latest close (Day T)
-            current_close = df['Close'].iloc[-1]
-            current_high = df['High'].iloc[-1] 
+            # Day T Data
+            day_open = df['Open'].iloc[-1]
+            day_high = df['High'].iloc[-1]
+            day_low = df['Low'].iloc[-1] 
+            day_close = df['Close'].iloc[-1]
             
-            # --- Stop Loss Logic ---
+            # --- Stop Loss Logic (Intraday Execution) ---
             # 1. Hard Stop
-            if current_close < (p.avg_price * 0.93):
-                # Sell 100%
-                orders.append(Order(p.ticker, SignalType.SELL, p.shares))
-                continue # Position closed/closing, skip other logic
+            hard_stop_price = p.avg_price * 0.93
+            if day_low <= hard_stop_price:
+                # Triggered!
+                # Price determination: 
+                # If Open < Hard Stop, we sold at Open (Gap Down).
+                # Else, we sold at Hard Stop Price (Intraday touch).
+                exec_price = day_open if day_open < hard_stop_price else hard_stop_price
+                
+                # Create Immediate Order for FULL shares
+                orders.append(Order(p.ticker, SignalType.SELL, p.shares, reason="HARD_STOP_m", execution_price=exec_price))
+                positions_to_close_intraday.append(p.ticker)
+                continue # Handled
             
             # 2. Trailing Stop
-            # Activation
-            if current_high >= (p.avg_price * 1.07):
-                # Track highest close. Logic says "Track Highest Close since entry".
-                # If we just hit activation, we ensure highest_close is updated.
-                # NOTE: The prompt says "Track Highest Close since entry". 
-                # Does it mean we only start tracking AFTER activation? Or we track always but only trigger AFTER activation?
-                # "Activation: When High >= 1.07 ... Logic: Track Highest Close ... Trigger: If Close < Highest Close * 0.93"
-                # Implies we track highest close always (or from activation), but trigger condition is gated by activation.
-                # Let's assume Highest Close is tracked globally for the position, but the *check* runs if we are "Active".
-                # But wait, "Reset Rule" says "Reset Highest Close tracking". So it implies stateful tracking.
-                pass 
-
-            # Update Highest Close (Always track or only if activated? "Track the Highest Close since entry" implies always).
-            if current_close > p.highest_close:
-                p.highest_close = current_close
+            # Activation Check (High reached +7%)
+            # User Request: "Activation and Trigger High should be based on values confirmed from previous day's close."
+            # So we do NOT use day_high for activation or reference. We use p.highest_close (max close up to yesterday).
             
-            # Check Trailing Trigger
-            # Only if we have touched the +7% gain line at some point? 
-            # Prompt: "Activation: When High >= (Avg Buy Price * 1.07)"
-            # This implies a state "TrailingActive".
-            # Simpler check: Just check if current_close < highest_close * 0.93 AND highest_close >= avg_price * 1.07?
-            # Or if we strictly follow "Activation", we might need a flag.
-            # Let's use: If p.highest_close >= p.avg_price * 1.07 (Implies we reached the gain threshold)
+            is_active = (p.highest_close >= p.avg_price * 1.07)
             
-            if p.highest_close >= (p.avg_price * 1.07):
-                if current_close < (p.highest_close * 0.93):
-                    # Action: Sell 50%
-                    qty_to_sell = int(p.shares * 0.5)
-                    if qty_to_sell > 0:
-                        orders.append(Order(p.ticker, SignalType.SELL, qty_to_sell, reason="TRAILING_STOP_HALF"))
-                    continue
+            if is_active and p.highest_close > 0:
+                # Trigger Price based on Highest Close (Previous)
+                trail_stop_price = p.highest_close * 0.93
+                
+                # Check against LOW (Intraday execution)
+                if day_low <= trail_stop_price:
+                     # Triggered Trailing Stop Intraday
+                     exec_price = day_open if day_open < trail_stop_price else trail_stop_price
+                     
+                     qty_to_sell = int(p.shares * 0.5)
+                     if qty_to_sell > 0:
+                         orders.append(Order(p.ticker, SignalType.SELL, qty_to_sell, reason="TRAILING_STOP_HALF_m", execution_price=exec_price))
+                         # Trailing stop sells half. Position remains.
+            
+            # Update Highest Close for tomorrow
+            # We Update it using Today's Close, so it becomes "Previous Day's Close" for tomorrow.
+            if p.ticker not in positions_to_close_intraday:
+                if day_close > p.highest_close:
+                    p.highest_close = day_close
         
         # 2. Check Sell Signals (Exit) for ACCUMULATING positions
         # Condition 1: Trend Break (Close < EMA50)
@@ -117,6 +121,10 @@ class StrategyEngine:
         potential_buys = []
         
         for ticker, p in positions.items():
+            # Skip if closed intraday
+            if ticker in positions_to_close_intraday:
+                continue
+
             if p.status == PositionStatus.ACCUMULATING:
                 # Check Trend Break
                 df = data_map.get(ticker)
@@ -136,8 +144,6 @@ class StrategyEngine:
                     buy_capital_needed += self.daily_buy_amount
                     potential_buys.append(ticker)
 
-        # Condition 2: Liquidity Check (Lowest FMS)
-        # Trigger: If cash is insufficient for daily buys.
         # Condition 2: Liquidity Check (Lowest FMS)
         # Trigger: If cash is insufficient for daily buys.
         
@@ -213,6 +219,9 @@ class StrategyEngine:
 
         # SELLING (Liquidation)
         for ticker, p in positions.items():
+            if ticker in positions_to_close_intraday:
+                continue
+
             if p.status == PositionStatus.LIQUIDATING:
                 # Logic A: Total Value <= 1M -> Sell 200k daily
                 # Logic B: Total Value > 1M -> Sell over 20 days
@@ -245,16 +254,13 @@ class StrategyEngine:
                     # If last day or remainder?
                     p.liquidation_days_passed += 1
                     if p.liquidation_days_passed >= 20:
-                        qty_to_sell = p.shares # Sell Remainder
+                         qty_to_sell = p.shares # Sell Remainder
                 
                 if qty_to_sell > 0:
                      orders.append(Order(ticker, SignalType.SELL, qty_to_sell))
 
 
         # 4. Entry Signals (New Buys)
-        # Only if we have space? Prompt doesn't specify max positions, 
-        # but "Buy Signal" -> "If stock is in Top 20 AND NOT currently held".
-        # This implies we scan Top 20.
         
         top_20 = universe_fms.head(20).index.tolist()
         
@@ -262,15 +268,6 @@ class StrategyEngine:
             if cand not in positions:
                 # Entry Trigger
                 # Start Buying Logic
-                # But do we have cash? 
-                # Prompt: "Trigger a 'Buy Decision'. Start the 'Buying Logic'."
-                # Buying Logic requires cash. If no cash, Liquidity check might trigger sells later.
-                # But liquidity check is "If cash is insufficient for DAILY BUYS".
-                # New entry ADDS a Daily Buy requirement.
-                # So we should add it.
-                
-                # We need to register this new position.
-                # We issue a BUY order for 100k (Day 1).
                 orders.append(Order(cand, SignalType.BUY, -1))
 
         return orders

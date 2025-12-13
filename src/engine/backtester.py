@@ -76,8 +76,16 @@ class Backtester:
             # 4. Strategy Signal Generation
             orders = self.strategy.get_orders(date, self.positions, fms_df, data_map, self.cash)
             
+            # 4.5 Separate Immediate (Intraday) vs Next Day Orders
+            immediate_orders = [o for o in orders if o.execution_price is not None]
+            next_day_orders = [o for o in orders if o.execution_price is None]
+            
+            # Execute Intraday Orders NOW (at 'date' with specific price)
+            if immediate_orders:
+                self.execute_orders(immediate_orders, date)
+
             # 5. Execution (Next Day Open)
-            self.execute_orders(orders, next_date)
+            self.execute_orders(next_day_orders, next_date)
             
             # 6. Recording
             self.record_state(date, data_map)
@@ -89,28 +97,35 @@ class Backtester:
 
     def execute_orders(self, orders: List[Order], execute_date: pd.Timestamp):
         for order in orders:
-            # Get Open Price of execute_date
-            df = self.storage.load_data(order.ticker)
-            if df is None or execute_date not in df.index:
-                logger.warning(f"No price for {order.ticker} on {execute_date}, skipping execution")
-                continue
-                
-            open_price = df.loc[execute_date, 'Open']
-            if np.isnan(open_price) or open_price <= 0:
-                continue
+            # 1. Price Determination
+            price = 0.0
+            
+            if order.execution_price is not None:
+                # Intraday Execution (Price is already set)
+                price = order.execution_price
+            else:
+                # Next Day Execution (Open Price)
+                df = self.storage.load_data(order.ticker)
+                if df is None or execute_date not in df.index:
+                    logger.warning(f"No price for {order.ticker} on {execute_date}, skipping execution")
+                    continue
+                price = df.loc[execute_date, 'Open']
+            
+            if np.isnan(price) or price <= 0:
+                 continue
 
-            # Handle Value-based Orders
+            # Handle Value-based Orders using determined price
             if order.quantity == -1: # Buy 100k Value
-                qty = int(100_000 / open_price)
+                qty = int(100_000 / price)
                 if qty == 0: continue
                 order.quantity = qty
             
             if order.quantity == -2: # Sell 200k Value
-                qty = int(200_000 / open_price)
-                if qty == 0: continue # or sell minimum 1? Prompt says "Sell 200k worth".
+                qty = int(200_000 / price)
+                if qty == 0: continue 
                 order.quantity = qty
 
-            cost = order.quantity * open_price
+            cost = order.quantity * price
             
             if order.signal_type == SignalType.BUY:
                 if self.cash >= cost:
@@ -122,12 +137,6 @@ class Backtester:
                     p = self.positions[order.ticker]
                     
                     # Avg Price Update: (Old_Total + New_Cost) / Total_Shares
-                    current_val = p.shares * p.avg_price # roughly invested amount basis
-                    # Actually we should track "total_invested" correctly?
-                    # "Avg Buy Price" = Total Capital Invested / Total Shares
-                    # If we sold some, Avg Buy Price doesn't change usually, but Realized PnL is booked.
-                    # Unless "Reset Rule" applies.
-                    
                     # Update shares
                     p.shares += order.quantity
                     p.total_invested += cost
@@ -135,45 +144,40 @@ class Backtester:
                     if p.shares > 0:
                         p.avg_price = p.total_invested / p.shares
                     
-                    # Reset Rule implies new position tracking?
-                    # If we buy more, highest_close tracking continues? 
-                    # "Reset Rule" is for Trailing Stop partial sell.
-                    # Standard accumulation: Avg Price adjusts.
-                    
                 else:
                     logger.warning(f"Insufficient cash to buy {order.ticker}")
-
+            
             elif order.signal_type == SignalType.SELL:
                 # Cap qty at held shares
                 if order.ticker not in self.positions: continue
                 p = self.positions[order.ticker]
                 
                 qty = min(order.quantity, p.shares)
-                proceeds = qty * open_price
+                proceeds = qty * price # proceeds based on execution price
                 
                 self.cash += proceeds
                 p.shares -= qty
                 
-                # Update total invested? 
-                # FIFO or Avg Cost? Usually Avg Cost.
-                # Reduced invested amount proportional to shares sold
+                # Reduce total invested proportional to shares sold
                 # p.total_invested = p.shares * p.avg_price 
                 # (Since avg_price stays same on sell, total_invested drops)
                 p.total_invested = p.shares * p.avg_price
                 
                 if p.shares == 0:
-                    del self.positions[order.ticker]
+                     del self.positions[order.ticker]
                 else:
-                    if order.reason == "TRAILING_STOP_HALF":
+                    # Special Logic: Trailing Stop Half Sell -> Reset Avg Price
+                    # Check for TRAILING_STOP_HALF or TRAILING_STOP_HALF_m (intraday)
+                    if "TRAILING_STOP_HALF" in order.reason:
                         # Reset Rule:
                         # 1. Avg Buy Price = Current Market Price (Execution Price)
-                        p.avg_price = open_price
+                        p.avg_price = price
                         # 2. Reset total invested based on new basis
-                        p.total_invested = p.shares * open_price
+                        p.total_invested = p.shares * price
                         # 3. Reset Highest Close tracking
                         # Start tracking from this new "entry"
-                        p.highest_close = open_price 
-                        logger.info(f"Executed Trailing Stop Half for {order.ticker}. Reset position @ {open_price}")
+                        p.highest_close = price 
+                        logger.info(f"Executed Trailing Stop Half for {order.ticker}. Reset position @ {price}")
 
     def record_state(self, date, data_map):
         equity = self.cash
@@ -188,4 +192,3 @@ class Backtester:
             'equity': equity,
             'positions': len(self.positions)
         })
-

@@ -11,12 +11,21 @@ from src.data.loader import SymbolLoader
 
 logger = logging.getLogger(__name__)
 
+from src.data.fetcher import DataFetcher
+
 class MonteCarloRunner:
     def __init__(self, storage: StorageManager, master_list: List[str]):
         self.storage = storage
         self.master_list = master_list
         self.results = []
-
+        
+        # Prepare Benchmark Data (VOO)
+        logger.info("Fetching Benchmark Data (VOO)...")
+        fetcher = DataFetcher()
+        self.voo_data = fetcher.fetch_history("VOO", period="10y") # Max history
+        if self.voo_data.empty:
+            logger.warning("Failed to fetch VOO data. Benchmark comparison will be disabled.")
+    
     def run(self, n_simulations: int = 10, days_per_sim: int = 252, output_file: Optional[str] = None):
         # Determine valid date range
         start_year = 2015
@@ -66,6 +75,25 @@ class MonteCarloRunner:
         # Returns
         total_return = (final_equity / initial_equity) - 1.0
         
+        # Benchmark Return (VOO)
+        voo_return = 0.0
+        if not self.voo_data.empty:
+            start_date = df.index[0]
+            end_date = df.index[-1]
+            try:
+                # Find nearest available dates in VOO data if exact match fails
+                # Using searchsorted or just truncate
+                voo_slice = self.voo_data.loc[start_date:end_date]
+                if not voo_slice.empty:
+                    # Using Close or Adj Close
+                    col = 'Adj Close' if 'Adj Close' in voo_slice.columns else 'Close'
+                    v_start = voo_slice[col].iloc[0]
+                    v_end = voo_slice[col].iloc[-1]
+                    if v_start > 0:
+                        voo_return = (v_end / v_start) - 1.0
+            except Exception as e:
+                logger.warning(f"Error calculating VOO return: {e}")
+        
         # CAGR (simplified for fixed duration or calc actual days)
         days = (df.index[-1] - df.index[0]).days
         cagr = (final_equity / initial_equity) ** (365.0 / days) - 1.0 if days > 0 else 0.0
@@ -80,6 +108,7 @@ class MonteCarloRunner:
             'end_date': df.index[-1],
             'final_equity': final_equity,
             'total_return': total_return,
+            'voo_return': voo_return,
             'cagr': cagr,
             'mdd': max_dd
         })

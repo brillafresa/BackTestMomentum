@@ -6,7 +6,9 @@ A sophisticated backtesting system simulating a "Daily Installment Buying & Sell
 This system is designed to backtest a specific momentum-based investment strategy. It features:
 *   **Dynamic Universe Regeneration**: Reconstructs the investment universe historically based on Finviz-like filters (Price, Volume, SMA, etc.).
 *   **Robust Data Fetching**: Handles throttling and errors with exponential backoff and localized Parquet caching.
-*   **Event-Driven Engine**: Simulates daily trading, position management, and risk controls (Stop Loss, Trailing Stop) with mark-to-market accuracy.
+*   **Event-Driven Engine**: Simulates daily trading with mark-to-market accuracy.
+*   **Intraday Risk Management**: Executes Stop Loss and Trailing Stop orders immediately during the day if thresholds are breached by intraday Low prices.
+*   **Benchmark Comparison**: Automaticaly fetches VOO (S&P 500) data to calculate and compare benchmark returns for each simulation period.
 *   **Monte Carlo Simulation**: Validates strategy robustness by running simulations across randomized timeframes.
 
 ## Project Structure
@@ -22,7 +24,8 @@ This system is designed to backtest a specific momentum-based investment strateg
 ├── venv/               # Python virtual environment
 ├── requirements.txt    # Dependencies
 ├── setup_env.bat       # Setup script (Windows)
-└── run_simulation.bat # Execution script (Windows)
+├── run_simulation.bat # Execution script (Windows)
+└── run_full_simulation.bat # Full scale execution script
 ```
 
 ## Getting Started
@@ -30,6 +33,7 @@ This system is designed to backtest a specific momentum-based investment strateg
 ### Prerequisites
 *   Windows OS (PowerShell/CMD)
 *   Python 3.8+
+*   **Internet Connection**: Required for initial historical data download (approx. 4GB+).
 
 ### Installation
 1.  **Clone the repository**.
@@ -46,14 +50,14 @@ This system is designed to backtest a specific momentum-based investment strateg
     ```cmd
     .\run_simulation.bat
     ```
-    (Report: `logs/simulation_report_dry.csv`)
+    (Report: `logs/simulation_report_dry.csv` with VOO comparison)
 
 **2. Full Scale Simulation**
     Runs the entire master list for 252 days with 1000 simulations. **Takes hours.**
     ```cmd
     .\run_full_simulation.bat
     ```
-    (Report: `logs/simulation_report_full.csv`)
+    (Report: `logs/simulation_report_full.csv` with VOO comparison)
 
 ### Configuration
 *   **Universe Inputs**: Place/Update CSV files in `universe/`.
@@ -68,7 +72,10 @@ This system is designed to backtest a specific momentum-based investment strateg
 ## Strategy Logic
 The strategy implements:
 1.  **Accumulation**: Daily installment buying of top FMS stocks.
-2.  **Liquidation**: Value-based selling rules.
-3.  **Risk Management**:
-    *   Hard Stop: -7%
-    *   Trailing Stop: +7% activation, -7% trail (triggers 50% sell & position reset).
+2.  **Liquidation**: Value-based selling rules (Recursive FMS check for cash needs).
+3.  **Risk Management (Intraday)**:
+    *   **Hard Stop**: Triggered if Intraday Low $\le$ -7% (Immediate Market Sell).
+    *   **Trailing Stop**: Defines High based on **Prior Day Close**.
+        *   Activation: Prior Day Close $\ge$ +7%.
+        *   Trigger: Intraday Low $\le$ Highest Prior Close -7%.
+        *   Action: 50% Intraday Market Sell & Position Reset.
