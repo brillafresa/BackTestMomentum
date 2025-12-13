@@ -1,9 +1,12 @@
 # Event-Driven Momentum Backtesting System
 
+![Version](https://img.shields.io/badge/version-v1.2.0-blue)
+![Python](https://img.shields.io/badge/python-3.8%2B-green)
+
 A sophisticated backtesting system simulating a "Daily Installment Buying & Selling" strategy using Monte Carlo methods.
 
 ## Overview
-This system is designed to backtest a specific momentum-based investment strategy. It features:
+This system is designed to backtest a specific momentum-based investment strategy. **Updated v1.2.0** features:
 *   **Dynamic Universe Regeneration**: Reconstructs the investment universe historically based on Finviz-like filters (Price, Volume, SMA, etc.).
 *   **Robust Data Fetching**: Handles throttling and errors with exponential backoff and localized Parquet caching.
 *   **Event-Driven Engine**: Simulates daily trading with mark-to-market accuracy.
@@ -58,6 +61,17 @@ This system is designed to backtest a specific momentum-based investment strateg
     .\run_full_simulation.bat
     ```
     (Report: `logs/simulation_report_full.csv` with VOO comparison)
+
+**3. Real-time Dashboard**
+    Visualizes simulation progress, equity curve, and daily events in real-time.
+    ```cmd
+    .\run_dashboard.bat
+    ```
+    *   **Features**:
+        *   **Control**: Start/Stop simulation directly from UI.
+        *   **Monitor**: Real-time Equity/Cash/Holdings updates.
+        *   **Logs**: View daily buy/sell/stop-loss events.
+        *   **Auto-Refresh**: Configurable refresh rate.
 
 ### Configuration
 *   **Universe Inputs**: Place/Update CSV files in `universe/`.

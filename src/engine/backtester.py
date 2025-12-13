@@ -4,6 +4,8 @@ import numpy as np
 from datetime import timedelta
 from typing import List, Dict, Optional
 import logging
+import json
+import os
 
 from src.logic.universe import UniverseSimulator
 from src.logic.analysis import FMSCalculator
@@ -28,12 +30,30 @@ class Backtester:
         self.strategy = StrategyEngine()
         self.history: List[Dict] = []
         
-        # Loader for master symbol list (lazy load or pass in?)
-        # We assume caller provides the master list or we load it.
+        # Loader for master symbol list
         self.master_list = [] 
+        
+        # Dashboard Support
+        self.log_dir = "logs"
+        os.makedirs(self.log_dir, exist_ok=True)
+        self.state_file = os.path.join(self.log_dir, "simulation_state.json")
+        self.daily_events = {
+            "new_buys": [],         # List of {ticker, amount}
+            "new_liquidating": [],  # List of ticker
+            "hard_stops": [],       # List of ticker
+            "trailing_stops": []    # List of {ticker, return_pct}
+        }
 
     def set_master_list(self, symbols: List[str]):
         self.master_list = symbols
+
+    def reset_daily_events(self):
+        self.daily_events = {
+            "new_buys": [],
+            "new_liquidating": [],
+            "hard_stops": [],
+            "trailing_stops": []
+        }
 
     def run(self):
         # Generate business days
@@ -41,35 +61,28 @@ class Backtester:
         
         for i, date in enumerate(dates):
             if i == len(dates) - 1:
-                break # Cannot execute next day open for last day
+                break 
             
             next_date = dates[i+1]
             logger.info(f"Processing {date.date()}...")
             
+            # Reset daily log
+            self.reset_daily_events()
+
             # 1. Universe Generation
             universe = self.universe_sim.get_valid_universe(date, self.master_list)
             
-            # 2. Data Loading (Batch)
-            # We need data for Universe + Current Holdings
-            # optimizing: valid universe is subset of master list.
+            # 2. Data Loading
             relevant_tickers = set(universe) | set(self.positions.keys())
-            
             data_map = {}
             for t in relevant_tickers:
-                # Load whole history then slice? Expensive.
-                # Assuming StorageManager loads efficiently or we cache.
-                # Ideally we pass 'date' to loader to slice efficiently.
-                # for prototype, load all.
                 df = self.storage.load_data(t)
                 if df is not None:
-                     # Slice: data UP TO date (Close of 'date' is known)
                      df_slice = df[df.index <= date]
                      if not df_slice.empty:
                         data_map[t] = df_slice
             
             # 3. FMS Calculation
-            # Calculate FMS for Universe + Holdings to ensure we capture disqualifications for held stocks
-            # data_map already contains Universe + Holdings
             universe_map = data_map 
             fms_df = FMSCalculator.calculate_fms(universe_map)
             
@@ -80,17 +93,32 @@ class Backtester:
             immediate_orders = [o for o in orders if o.execution_price is not None]
             next_day_orders = [o for o in orders if o.execution_price is None]
             
-            # Execute Intraday Orders NOW (at 'date' with specific price)
+            # Execute Intraday Orders NOW (at 'date')
             if immediate_orders:
-                self.execute_orders(immediate_orders, date)
+                self.execute_orders(immediate_orders, date) # Executed on 'date'
 
-            # 5. Execution (Next Day Open)
-            self.execute_orders(next_day_orders, next_date)
+            # 5. Execution (Next Day Open) - For next morning
+            self.execute_orders(next_day_orders, next_date) # Executed on 'next_date'
             
-            # 6. Recording
+            # Detect State Changes (Accumulating -> Liquidating)
+            # StrategyEngine changes status in-place during get_orders.
+            # We can scan positions to see who is Liquidating newly? 
+            # Difficult to track "newly" unless we compare with previous state.
+            # Simplified: Use StrategyEngine logic to infer? 
+            # Or track status changes via a wrapper?
+            # For now, let's just log current Liquidating list in record_state.
+            # Or reliance on StrategyEngine is tricky.
+            # Strategy changed status. We can check p.liquidation_days_passed == 0 for new?
+            for t, p in self.positions.items():
+                if p.status == PositionStatus.LIQUIDATING and p.liquidation_days_passed == 0:
+                     if t not in self.daily_events["new_liquidating"]:
+                         self.daily_events["new_liquidating"].append(t)
+
+            # 6. Recording & JSON Stream
             self.record_state(date, data_map)
+            self.write_simulation_state(date)
             
-            # Daily Log
+            # Daily Log to Console
             current_equity = self.history[-1]['equity']
             return_pct = (current_equity - self.capital) / self.capital * 100
             logger.info(f"[{date.date()}] Equity: {current_equity:,.0f} KRW | Return: {return_pct:.2f}%")
@@ -101,10 +129,8 @@ class Backtester:
             price = 0.0
             
             if order.execution_price is not None:
-                # Intraday Execution (Price is already set)
                 price = order.execution_price
             else:
-                # Next Day Execution (Open Price)
                 df = self.storage.load_data(order.ticker)
                 if df is None or execute_date not in df.index:
                     logger.warning(f"No price for {order.ticker} on {execute_date}, skipping execution")
@@ -114,7 +140,7 @@ class Backtester:
             if np.isnan(price) or price <= 0:
                  continue
 
-            # Handle Value-based Orders using determined price
+            # Handle Value-based Orders
             if order.quantity == -1: # Buy 100k Value
                 qty = int(100_000 / price)
                 if qty == 0: continue
@@ -136,59 +162,104 @@ class Backtester:
                     
                     p = self.positions[order.ticker]
                     
-                    # Avg Price Update: (Old_Total + New_Cost) / Total_Shares
-                    # Update shares
                     p.shares += order.quantity
                     p.total_invested += cost
                     
                     if p.shares > 0:
                         p.avg_price = p.total_invested / p.shares
                     
+                    # Log Event
+                    self.daily_events["new_buys"].append({
+                        "ticker": order.ticker,
+                        "amount": cost
+                    })
+                    
                 else:
                     logger.warning(f"Insufficient cash to buy {order.ticker}")
             
             elif order.signal_type == SignalType.SELL:
-                # Cap qty at held shares
                 if order.ticker not in self.positions: continue
                 p = self.positions[order.ticker]
                 
                 qty = min(order.quantity, p.shares)
-                proceeds = qty * price # proceeds based on execution price
+                proceeds = qty * price 
                 
                 self.cash += proceeds
                 p.shares -= qty
-                
-                # Reduce total invested proportional to shares sold
-                # p.total_invested = p.shares * p.avg_price 
-                # (Since avg_price stays same on sell, total_invested drops)
                 p.total_invested = p.shares * p.avg_price
                 
+                # Log Event
+                if "HARD_STOP" in order.reason:
+                    self.daily_events["hard_stops"].append(order.ticker)
+                
+                if "TRAILING_STOP" in order.reason:
+                    # Calculate trigger return? 
+                    # If we had highest_close tracked, we can estimate drop?
+                    # or just log ticker.
+                    self.daily_events["trailing_stops"].append({
+                        "ticker": order.ticker,
+                        "price": price
+                    })
+
                 if p.shares == 0:
                      del self.positions[order.ticker]
                 else:
-                    # Special Logic: Trailing Stop Half Sell -> Reset Avg Price
-                    # Check for TRAILING_STOP_HALF or TRAILING_STOP_HALF_m (intraday)
                     if "TRAILING_STOP_HALF" in order.reason:
-                        # Reset Rule:
-                        # 1. Avg Buy Price = Current Market Price (Execution Price)
                         p.avg_price = price
-                        # 2. Reset total invested based on new basis
                         p.total_invested = p.shares * price
-                        # 3. Reset Highest Close tracking
-                        # Start tracking from this new "entry"
                         p.highest_close = price 
                         logger.info(f"Executed Trailing Stop Half for {order.ticker}. Reset position @ {price}")
 
     def record_state(self, date, data_map):
         equity = self.cash
+        holdings_list = []
+        
         for t, p in self.positions.items():
+            curr_price = 0
             if t in data_map:
                 curr_price = data_map[t]['Close'].iloc[-1]
                 equity += p.shares * curr_price
-        
+            
+            holdings_list.append({
+                "ticker": t,
+                "shares": p.shares,
+                "avg_price": p.avg_price,
+                "current_price": curr_price,
+                "status": p.status.name,
+                "invested": p.shares * curr_price
+            })
+            
+        # Sort holdings by invested amount desc
+        holdings_list.sort(key=lambda x: x['invested'], reverse=True)
+
         self.history.append({
             'date': date,
             'cash': self.cash,
             'equity': equity,
-            'positions': len(self.positions)
+            'positions': len(self.positions),
+            'holdings': holdings_list,
+            'events': self.daily_events.copy()
         })
+
+    def write_simulation_state(self, current_date):
+        """Serialize history to JSON for dashboard"""
+        # Convert Timestamps to str
+        def default_serializer(obj):
+            if isinstance(obj, (pd.Timestamp, pd.DatetimeIndex)):
+                return obj.strftime('%Y-%m-%d')
+            return str(obj)
+
+        state = {
+            "metadata": {
+                "start_date": self.start_date.strftime('%Y-%m-%d'),
+                "end_date": self.end_date.strftime('%Y-%m-%d')
+            },
+            "current_date": current_date.strftime('%Y-%m-%d'),
+            "history": self.history
+        }
+        
+        try:
+            with open(self.state_file, 'w', encoding='utf-8') as f:
+                json.dump(state, f, default=default_serializer, indent=2)
+        except Exception as e:
+            logger.error(f"Failed to write simulation state: {e}")

@@ -1,7 +1,11 @@
 pandas
 numpy
+tables
 yfinance
-pytz
+pyarrow
+streamlit
+plotly
+watchdog
 scipy
 fastparquet
 pytest

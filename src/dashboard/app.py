@@ -1,0 +1,197 @@
+
+import streamlit as st
+import pandas as pd
+import json
+import os
+import time
+import plotly.express as px
+import plotly.graph_objects as go
+import subprocess
+import signal
+import sys
+
+# Config
+st.set_page_config(
+    page_title="모멘텀 전략 대시보드",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+LOG_FILE = "logs/simulation_state.json"
+
+if 'process' not in st.session_state:
+    st.session_state.process = None
+
+def run_simulation(script_path):
+    if st.session_state.process is not None:
+        if st.session_state.process.poll() is None:
+             st.warning("이미 시뮬레이션이 실행 중입니다!")
+             return
+    
+    try:
+        p = subprocess.Popen([script_path], shell=True)
+        st.session_state.process = p
+        st.success(f"시뮬레이션 시작: {script_path}")
+    except Exception as e:
+        st.error(f"시뮬레이션 시작 실패: {e}")
+
+def load_data():
+    if not os.path.exists(LOG_FILE):
+        return None
+    try:
+        with open(LOG_FILE, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        return data
+    except Exception as e:
+        return None
+
+# --- Sidebar CONTROLS ---
+with st.sidebar:
+    st.header("🎮 제어판")
+    
+    # 1. Start Button (Simplified Label)
+    if st.button("🚀 시작"):
+        run_simulation("run_full_simulation.bat")
+        
+    if st.session_state.process:
+        if st.session_state.process.poll() is None:
+            st.info("🟢 실행 중...")
+            if st.button("⏹ 중지"):
+               subprocess.run(f"taskkill /F /PID {st.session_state.process.pid} /T", shell=True)
+               st.session_state.process = None
+               st.warning("중지됨.")
+        else:
+            st.info("🔴 대기 중")
+    
+    st.markdown("---")
+    
+    # 2. Refresh Rate Selection
+    refresh_options = {
+        "1초": 1,
+        "3초": 3,
+        "5초": 5,
+        "10초": 10,
+        "30초": 30,
+        "1분": 60
+    }
+    refresh_label = st.selectbox("자동 갱신 주기", list(refresh_options.keys()), index=0)
+    refresh_rate = refresh_options[refresh_label]
+    
+    st.caption(f"갱신 주기: {refresh_rate}초")
+
+# --- MAIN CONTENT ---
+st.subheader("🚀 모멘텀 전략 실시간 대시보드")
+
+data = load_data()
+
+if not data:
+    st.warning("시뮬레이션 대기 중... (로그 파일 없음)")
+    time.sleep(refresh_rate)
+    st.rerun()
+
+history = data.get("history", [])
+metadata = data.get("metadata", {})
+
+if not history:
+    st.info("데이터 로딩 중...")
+    time.sleep(refresh_rate)
+    st.rerun()
+
+# --- STATUS METRICS ---
+current_state = history[-1]
+current_date = current_state.get("date")
+equity = current_state.get("equity", 0)
+cash = current_state.get("cash", 0)
+pos_count = current_state.get("positions", 0)
+
+initial_equity = history[0].get("equity", 100000000)
+total_return = (equity - initial_equity) / initial_equity * 100
+
+m1, m2, m3, m4 = st.columns(4)
+m1.metric("날짜", current_date)
+m2.metric("총 자산", f"₩{equity:,.0f}", f"{total_return:.2f}%")
+m3.metric("현금", f"₩{cash:,.0f}")
+m4.metric("보유 종목", f"{pos_count} 개")
+
+# --- CHARTS ---
+c1, c2 = st.columns([1, 1])
+
+df_hist = pd.DataFrame(history)
+df_hist['date'] = pd.to_datetime(df_hist['date'])
+
+# 3. Fixed X-Axis Range
+start_date_str = metadata.get("start_date")
+end_date_str = metadata.get("end_date")
+x_range = None
+if start_date_str and end_date_str:
+    x_range = [start_date_str, end_date_str]
+
+with c1:
+    fig_eq = px.line(df_hist, x='date', y='equity', title='자산 추이', markers=False)
+    fig_eq.update_layout(height=350, margin=dict(l=20, r=20, t=40, b=20))
+    if x_range:
+        fig_eq.update_xaxes(range=x_range)
+    st.plotly_chart(fig_eq, use_container_width=True, key=f"chart_eq_{len(history)}")
+
+with c2:
+    holdings_records = []
+    for day_rec in history:
+        d = day_rec['date']
+        for h in day_rec.get('holdings', []):
+             if h['status'] == 'ACCUMULATING':
+                holdings_records.append({
+                    'date': d,
+                    'ticker': h['ticker'],
+                    'invested': h['invested']
+                })
+    
+    if holdings_records:
+        df_holdings = pd.DataFrame(holdings_records)
+        df_holdings['date'] = pd.to_datetime(df_holdings['date'])
+        
+        fig_hold = px.area(df_holdings, x='date', y='invested', color='ticker', title='포트폴리오 구성 (누적)',
+                           line_group='ticker')
+        fig_hold.update_layout(height=350, margin=dict(l=20, r=20, t=40, b=20), showlegend=False)
+        if x_range:
+             fig_hold.update_xaxes(range=x_range)
+        st.plotly_chart(fig_hold, use_container_width=True, key=f"chart_hold_{len(history)}")
+    else:
+        st.info("보유 종목 없음")
+
+# --- DAILY EVENTS ---
+st.markdown("##### 📝 금일 이벤트")
+events = current_state.get("events", {})
+
+ec1, ec2, ec3, ec4 = st.columns(4)
+
+with ec1:
+    buys = events.get("new_buys", [])
+    if buys:
+        st.caption(f"🔵 **매수 ({len(buys)})**")
+        for b in buys:
+            st.text(f"{b['ticker']}: ₩{b['amount']:,.0f}")
+
+with ec2:
+    liq = events.get("new_liquidating", [])
+    if liq:
+        st.caption(f"🟡 **청산 ({len(liq)})**")
+        for l in liq:
+            st.text(f"{l}")
+
+with ec3:
+    stops = events.get("hard_stops", [])
+    if stops:
+        st.caption(f"🔴 **손절 ({len(stops)})**")
+        for s in stops:
+            st.error(f"{s}")
+
+with ec4:
+    trails = events.get("trailing_stops", [])
+    if trails:
+        st.caption(f"📉 **트레일링 ({len(trails)})**")
+        for t in trails:
+            st.warning(f"{t['ticker']}")
+
+# Auto-refresh
+time.sleep(refresh_rate)
+st.rerun()
