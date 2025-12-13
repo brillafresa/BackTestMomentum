@@ -68,8 +68,9 @@ class Backtester:
                         data_map[t] = df_slice
             
             # 3. FMS Calculation
-            # Only for Universe members
-            universe_map = {t: data_map[t] for t in universe if t in data_map}
+            # Calculate FMS for Universe + Holdings to ensure we capture disqualifications for held stocks
+            # data_map already contains Universe + Holdings
+            universe_map = data_map 
             fms_df = FMSCalculator.calculate_fms(universe_map)
             
             # 4. Strategy Signal Generation
