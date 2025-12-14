@@ -147,17 +147,44 @@ class StrategyEngine:
         # Condition 2: Liquidity Check (Lowest FMS)
         # Trigger: If cash is insufficient for daily buys.
         
-        # We need to iteratively "kill" accumulating positions until cash_balance >= buy_capital_needed
-        # or we run out of accumulating positions.
+        # FIX: Track projected cash from ALL liquidating positions (already existing ones)
+        # This prevents triggering new liquidations if executed sales today will cover the buy amount.
         
-        # FIX: Track projected cash from today's liquidations to prevent excessive selling
         current_projected_cash = cash_balance
         
-        while current_projected_cash < buy_capital_needed and len(potential_buys) > 0:
+        # Calculate proceeds from EXISTING liquidating positions
+        for ticker, p in positions.items():
+            if ticker in positions_to_close_intraday:
+                continue # Already counted as cash-out? No, intraday closes are separate.
+                # Actually, intraday closes (hard stops) execute immediately, so cash reflects them? 
+                # Wait, 'cash_balance' passed in likely doesn't reflect pending orders unless executed.
+                # But 'positions_to_close_intraday' generated orders (SignalType.SELL) up above.
+                # Backtester processes orders NEXT. So cash_balance is "Start of Day".
+                # Proceeds from today's stops/sales are NOT in cash_balance yet.
+                pass
+            
+            if p.status == PositionStatus.LIQUIDATING:
+                 # Calculate what we WILL sell today
+                 df = data_map.get(ticker)
+                 curr_price = df['Close'].iloc[-1] if df is not None else 0
+                 curr_val = p.shares * curr_price
+                 
+                 proceeds = 0.0
+                 if curr_val <= 1000000:
+                     if curr_val < 200000:
+                         proceeds = curr_val # All
+                     else:
+                         proceeds = 200000.0 # Fixed 200k
+                 else:
+                     # 1/20th
+                     proceeds = (p.shares * curr_price) / 20.0
+                     
+                 current_projected_cash += proceeds
+
+        # Loop for NEW liquidations (Max 1 per day)
+        if current_projected_cash < buy_capital_needed and len(potential_buys) > 0:
              # Need to liquidate lowest FMS
              # Sort accumulating positions by FMS (asc)
-             # We need FMS for current holdings.
-             
              sorted_holdings = []
              for ticker in potential_buys:
                  fms_val = -999.0
@@ -167,13 +194,10 @@ class StrategyEngine:
              
              sorted_holdings.sort(key=lambda x: x[1]) # Ascending FMS
              
-             # Identify victim
+             # Identify ONE victim
              victim_ticker = None
              for tick, fms in sorted_holdings:
-                 # Exception: FMS -999 BUT Close > EMA20 -> Do NOT sell if FMS is bad but Trend is Good?
-                 # Wait, if FMS is -999 (Disqualified), generally we WANT to sell.
-                 # The description says: "Exception: FMS -999 BUT Close > EMA20 -> Exclude and search next".
-                 # This protects disqualified stocks that are still trending up from being the *first* to go for liquidity reasons.
+                 # Exception: FMS -999 BUT Close > EMA20 -> Do NOT sell
                  if fms <= -999.0:
                      df = data_map.get(tick)
                      if df is not None:
@@ -198,24 +222,13 @@ class StrategyEngine:
                  p.liquidation_start_shares = p.shares
                  p.liquidation_days_passed = 0
                  
-                 # Estimate Proceeds from this liquidation (to satisfy cash need)
-                 proceeds = 0.0
-                 val_approx = p.shares * price
-                 if val_approx <= 1000000:
-                     proceeds = min(val_approx, 200000)
-                 else:
-                     proceeds = val_approx / 20.0
-                 
-                 current_projected_cash += proceeds
-                 
-                 # Remove from potential_buys so we don't buy it, and don't loop it again
+                 # Remove from potential_buys so we don't buy it
                  if victim_ticker in potential_buys:
                      potential_buys.remove(victim_ticker)
-                     buy_capital_needed -= self.daily_buy_amount # Reduce need
-             else:
-                 # No suitable victim found (e.g. all remaining have FMS -999 but > EMA20)
-                 # Break loop to avoid infinite loop
-                 break
+                     
+                 # BREAK after ONE victim (Max 1 per day rule)
+                 # We do not loop again.
+
 
         # 3. Generate Orders for positions
         

@@ -93,7 +93,7 @@ This system is designed to backtest a specific momentum-based investment strateg
 ## Strategy Logic
 The strategy implements:
 1.  **Accumulation**: Daily installment buying of top FMS stocks.
-2.  **Liquidation**: Value-based selling rules (Recursive FMS check for cash needs).
+2.  **Liquidation**: Value-based selling rules. Forces max **1 stock per day** into liquidation if cash (incl. projected sales) is insufficient.
 3.  **Risk Management (Intraday)**:
     *   **Hard Stop**: Triggered if Intraday Low $\le$ -7% (Immediate Market Sell).
     *   **Trailing Stop**: Defines High based on **Prior Day Close**.
