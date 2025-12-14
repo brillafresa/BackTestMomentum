@@ -3,6 +3,8 @@ import pandas as pd
 import numpy as np
 from typing import Dict, List, Optional
 
+from scipy.stats import linregress
+
 class FMSCalculator:
     """
     Calculates Financial Momentum Score (FMS) for a batch of stocks.
@@ -85,12 +87,6 @@ class FMSCalculator:
             # Check Disqualification First
             if FMSCalculator.calculate_tradeability_filters(df):
                 disqualified_tickers.add(tickers_sym)
-                # We still calculate metrics to be safe, or just append dummy?
-                # Reference calc metrics then overrides. 
-                # Let's calculate standard metrics to allow Z-score inclusion (reference does this?)
-                # Reference analysis_utils.py: 
-                # "실격 종목 제외하고 평균/표준편차 계산" (exclude_disq=True for Z-score)
-                # So we should calculate raw metrics, but exclude from Z-score statistics.
             
             # Use Adj Close if poss
             price_col = 'Adj Close' if 'Adj Close' in df.columns else 'Close'
@@ -110,11 +106,27 @@ class FMSCalculator:
             # Vol20 (Annualized)
             pct_change = s.pct_change()
             vol20 = pct_change.tail(20).std() * np.sqrt(252.0)
+            
+            # R2_3M (New Metric) - R-Squared of Log Returns over trading days
+            r2_3m = np.nan
+            if len(s) >= 63:
+                recent = s.tail(63)
+                try:
+                    # Log returns relative to start of period
+                    # Logic from reference: log(price / price[0])
+                    log_rets = np.log(recent / recent.iloc[0])
+                    x = np.arange(len(log_rets))
+                    y = log_rets.values
+                    slope, intercept, r_value, p_value, std_err = linregress(x, y)
+                    r2_3m = r_value ** 2
+                except Exception:
+                    r2_3m = np.nan
 
             tickers.append(tickers_sym)
             metrics.append({
                 'R_1M': r_1m,
                 'R_3M': r_3m,
+                'R2_3M': r2_3m,
                 'AboveEMA50': above_ema50,
                 'Vol20': vol20
             })
@@ -127,6 +139,9 @@ class FMSCalculator:
         # Z-Score function with exclusion
         def z_score(series: pd.Series, exclude_indices: set) -> pd.Series:
             s_valid = series[~series.index.isin(exclude_indices)].astype(float)
+            # Remove NaNs from statistics calculation
+            s_valid = s_valid.dropna()
+            
             if s_valid.empty:
                return series * 0.0 # Fallback
                
@@ -136,22 +151,24 @@ class FMSCalculator:
             if sd == 0 or np.isnan(sd):
                 return series * 0.0
             
-            # Apply to ALL (even disqualified gets a score, though it will be overridden)
+            # Apply to ALL
             return (series - m) / sd
 
         z_r_1m = z_score(df_metrics['R_1M'], disqualified_tickers)
         z_r_3m = z_score(df_metrics['R_3M'], disqualified_tickers)
+        z_r2 = z_score(df_metrics['R2_3M'].fillna(0), disqualified_tickers)
         z_ema = z_score(df_metrics['AboveEMA50'], disqualified_tickers)
         
         vol20_filled = df_metrics['Vol20'].fillna(df_metrics['Vol20'].median())
         z_vol = z_score(vol20_filled, disqualified_tickers)
         
-        # FMS Calculation
-        fms = (0.4 * z_r_1m) + (0.3 * z_r_3m) + (0.2 * z_ema) - (0.4 * z_vol)
+        # New FMS Calculation Formula (Updated)
+        # 0.2 * R_1M + 0.3 * R_3M + 0.3 * R2 + 0.2 * EMA - 0.2 * Vol
+        fms = (0.2 * z_r_1m) + (0.3 * z_r_3m) + (0.3 * z_r2) + (0.2 * z_ema) - (0.2 * z_vol)
         
         df_metrics['FMS'] = fms
         
-        # Override Disqualified
+        # Override Disqualified with -999
         for t in disqualified_tickers:
             if t in df_metrics.index:
                 df_metrics.loc[t, 'FMS'] = -999.0
