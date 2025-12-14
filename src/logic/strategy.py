@@ -150,7 +150,10 @@ class StrategyEngine:
         # We need to iteratively "kill" accumulating positions until cash_balance >= buy_capital_needed
         # or we run out of accumulating positions.
         
-        while cash_balance < buy_capital_needed and len(potential_buys) > 0:
+        # FIX: Track projected cash from today's liquidations to prevent excessive selling
+        current_projected_cash = cash_balance
+        
+        while current_projected_cash < buy_capital_needed and len(potential_buys) > 0:
              # Need to liquidate lowest FMS
              # Sort accumulating positions by FMS (asc)
              # We need FMS for current holdings.
@@ -167,7 +170,10 @@ class StrategyEngine:
              # Identify victim
              victim_ticker = None
              for tick, fms in sorted_holdings:
-                 # Exception: FMS -999 BUT Close > EMA20 -> Do NOT sell.
+                 # Exception: FMS -999 BUT Close > EMA20 -> Do NOT sell if FMS is bad but Trend is Good?
+                 # Wait, if FMS is -999 (Disqualified), generally we WANT to sell.
+                 # The description says: "Exception: FMS -999 BUT Close > EMA20 -> Exclude and search next".
+                 # This protects disqualified stocks that are still trending up from being the *first* to go for liquidity reasons.
                  if fms <= -999.0:
                      df = data_map.get(tick)
                      if df is not None:
@@ -186,9 +192,21 @@ class StrategyEngine:
                  # Recalculate start values
                  df = data_map.get(victim_ticker)
                  price = df['Close'].iloc[-1] if df is not None else 0
+                 
+                 # Initialize Liquidation Config
                  p.liquidation_start_total_val = p.shares * price
                  p.liquidation_start_shares = p.shares
                  p.liquidation_days_passed = 0
+                 
+                 # Estimate Proceeds from this liquidation (to satisfy cash need)
+                 proceeds = 0.0
+                 val_approx = p.shares * price
+                 if val_approx <= 1000000:
+                     proceeds = min(val_approx, 200000)
+                 else:
+                     proceeds = val_approx / 20.0
+                 
+                 current_projected_cash += proceeds
                  
                  # Remove from potential_buys so we don't buy it, and don't loop it again
                  if victim_ticker in potential_buys:

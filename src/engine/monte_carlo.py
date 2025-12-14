@@ -40,6 +40,10 @@ class MonteCarloRunner:
         if len(valid_starts) == 0:
             logger.error("No valid start dates for simulation duration")
             return
+        
+        # Generate Simulation ID (Timestamp)
+        from datetime import datetime
+        simulation_id = datetime.now().strftime("%Y%m%d_%H%M%S")
 
         for i in range(n_simulations):
             start_date = random.choice(valid_starts)
@@ -47,15 +51,24 @@ class MonteCarloRunner:
             idx = date_range.get_loc(start_date)
             end_date = date_range[idx + days_per_sim]
             
+            # Generate Simulation ID (Batch ID)
+            # We want one SimID for the whole BATCH, or unique per loop?
+            # User wants "SimID = Timestamp" at start.
+            # Plan says: "generated at start of Monte Carlo session".
+            # So let's generate it OUTSIDE the loop.
+            
             logger.info(f"--- Simulation {i+1}/{n_simulations} : {start_date.date()} to {end_date.date()} ---")
             
             bt = Backtester(start_date, end_date, initial_capital=100_000_000, 
                           storage=self.storage, 
-                          benchmark_data=self.voo_data)
+                          benchmark_data=self.voo_data,
+                          simulation_id=simulation_id,
+                          run_id=i+1)
             bt.set_master_list(self.master_list)
             bt.run()
             
-            self.collect_metrics(bt.history)
+            # Collect metrics with ID
+            self.collect_metrics(bt.history, simulation_id, i+1)
             
             # Incremental Save
             if output_file:
@@ -66,7 +79,7 @@ class MonteCarloRunner:
                 except Exception as e:
                     logger.error(f"Failed to save intermediate result: {e}")
             
-    def collect_metrics(self, history: List[Dict]):
+    def collect_metrics(self, history: List[Dict], simulation_id: str, run_id: int):
         if not history:
             return
 
@@ -112,7 +125,9 @@ class MonteCarloRunner:
             'total_return': total_return,
             'voo_return': voo_return,
             'cagr': cagr,
-            'mdd': max_dd
+            'mdd': max_dd,
+            'simulation_id': simulation_id,
+            'run_id': run_id
         })
 
     def get_report(self) -> pd.DataFrame:

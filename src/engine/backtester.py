@@ -20,25 +20,41 @@ class Backtester:
                  end_date: pd.Timestamp, 
                  initial_capital: float = 100_000_000,
                  storage: StorageManager = None,
-                 benchmark_data: pd.DataFrame = None):
+                 benchmark_data: pd.DataFrame = None,
+                 simulation_id: str = "default",
+                 run_id: int = 1):
+        
         self.start_date = start_date
         self.end_date = end_date
-        self.capital = initial_capital
+        self.current_date = start_date
+        self.initial_capital = initial_capital
+        self.capital = initial_capital # Used for return calc
         self.cash = initial_capital
-        self.positions: Dict[str, Position] = {} # ticker -> Position
         self.storage = storage
         self.benchmark_data = benchmark_data
+        
+        self.simulation_id = simulation_id
+        self.run_id = run_id
+        
+        self.positions: Dict[str, Position] = {}
+        self.history = []
+        
+        # Logic Components
         self.universe_sim = UniverseSimulator(storage)
         self.strategy = StrategyEngine()
-        self.history: List[Dict] = []
         
         # Loader for master symbol list
         self.master_list = [] 
         
         # Dashboard Support
         self.log_dir = "logs"
-        self.log_dir = "logs"
         self.snapshot_dir = os.path.join(self.log_dir, "snapshots")
+        
+        os.makedirs(self.log_dir, exist_ok=True)
+        # Snapshot dir creation deferred to write_snapshot for dynamic paths?
+        # Or created here? 
+        # But we want specific subfolders.
+        # Let's just ensure base exists here.
         os.makedirs(self.snapshot_dir, exist_ok=True)
         self.state_file = os.path.join(self.log_dir, "simulation_state.json")
         self.daily_events = {
@@ -292,7 +308,11 @@ class Backtester:
 
     def write_snapshot(self, date):
         """Write a snapshot of the current state for event analysis."""
-        snapshot_file = os.path.join(self.snapshot_dir, f"snapshot_{date.strftime('%Y-%m-%d')}.json")
+        # Use nested directory: snapshots/sim_id/run_id/
+        specific_snap_dir = os.path.join(self.snapshot_dir, self.simulation_id, f"run_{self.run_id}")
+        os.makedirs(specific_snap_dir, exist_ok=True)
+        
+        snapshot_file = os.path.join(specific_snap_dir, f"snapshot_{date.strftime('%Y-%m-%d')}.json")
         
         # We can dump the last history item + maybe extra FMS info?
         # For now, just dumping the history record is sufficient as it contains 'events' and 'holdings'
