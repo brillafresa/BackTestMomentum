@@ -8,7 +8,9 @@ All notable changes to this project will be documented in this file.
 - Feature: Minimum Buy Rule (Force 1 share minimum even if price > daily budget).
 
 ### Changed
-- Strategy: FMS Disqualification "Downside Risk" threshold increased from -7% to **-10%**.
+- Strategy: Reverted Risk Thresholds (Stop Loss, Trailing Stop Trigger, FMS Penalty) from -10% back to **-7%** per user request.
+- Strategy: Trailing Stop Activation reverted from +10% back to **+7%**.
+- Strategy: FMS Disqualification "Downside Risk" threshold increased from -7% to **-10%**. (Superseded by Reversion) -> **Reverted to -7%**.
 - Strategy: Trailing Stop no longer resets average price; it preserves original cost basis of remaining shares.
 - Documentation: Updated strategy description to clarify Accumulation vs Liquidation rules.
 

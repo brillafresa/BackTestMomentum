@@ -83,7 +83,7 @@ class StrategyEngine:
             
             # --- Stop Loss Logic (Intraday Execution) ---
             # 1. Hard Stop
-            hard_stop_price = p.avg_price * 0.90
+            hard_stop_price = p.avg_price * 0.93
             if day_low <= hard_stop_price:
                 # Triggered!
                 # Price determination: 
@@ -97,14 +97,14 @@ class StrategyEngine:
                 continue # Handled
             
             # 2. Trailing Stop
-            # Activation Check (High reached +10%)
+            # Activation Check (High reached +7%)
             # User Request: "Activation and Trigger High should be based on values confirmed from previous day's close."
             
-            is_active = (p.highest_close >= p.avg_price * 1.10)
+            is_active = (p.highest_close >= p.avg_price * 1.07)
             
             if is_active and p.highest_close > 0:
                 # Trigger Price based on Highest Close (Previous)
-                trail_stop_price = p.highest_close * 0.90
+                trail_stop_price = p.highest_close * 0.93
                 
                 # Check against LOW (Intraday execution)
                 if day_low <= trail_stop_price:

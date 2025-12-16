@@ -94,8 +94,8 @@ The strategy implements:
 1.  **Accumulation**: Daily installment buying of top FMS stocks. (Min 1 share forced if price > budget).
 2.  **Liquidation**: Value-based selling rules (FIFO). Forces max **1 stock per day** into liquidation if cash (incl. projected sales) is insufficient.
 3.  **Risk Management (Intraday)**:
-    *   **Hard Stop**: Triggered if Intraday Low $\le$ -10% (Immediate Market Sell).
+    *   **Hard Stop**: Triggered if Intraday Low $\le$ -7% (Immediate Market Sell).
     *   **Trailing Stop**: Defines High based on **Prior Day Close**.
-        *   Activation: Prior Day Close $\ge$ +10%.
-        *   Trigger: Intraday Low $\le$ Highest Prior Close -10%.
+        *   Activation: Prior Day Close $\ge$ +7%.
+        *   Trigger: Intraday Low $\le$ Highest Prior Close -7%.
         *   Action: 50% Intraday Market Sell (FIFO).
