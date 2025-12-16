@@ -3,11 +3,17 @@ import pandas as pd
 import numpy as np
 from typing import List, Dict, Optional, Tuple
 from enum import Enum
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 class PositionStatus(Enum):
     ACCUMULATING = 1
     LIQUIDATING = 2
+
+@dataclass
+class BuyLot:
+    date: pd.Timestamp
+    price: float
+    shares: int
 
 @dataclass
 class Position:
@@ -17,6 +23,9 @@ class Position:
     total_invested: float = 0.0 # KRW
     highest_close: float = 0.0  # For trailing stop
     status: PositionStatus = PositionStatus.ACCUMULATING
+    
+    # FIFO Tracking
+    lots: List[BuyLot] = field(default_factory=list)
     
     # liquidation specific
     liquidation_start_total_val: float = 0.0

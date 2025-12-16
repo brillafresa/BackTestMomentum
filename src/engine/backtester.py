@@ -188,9 +188,18 @@ class Backtester:
                     
                     p = self.positions[order.ticker]
                     
+                    # FIFO: Add new lot
+                    # Note: Import BuyLot in backtester if needed, or just use strategy.BuyLot if exported
+                    # Given strategy.py defines BuyLot, we need to ensure it's available.
+                    # Assuming Position.lots is initialized.
+                    from src.logic.strategy import BuyLot
+                    p.lots.append(BuyLot(execute_date, price, order.quantity))
+
                     p.shares += order.quantity
                     p.total_invested += cost
                     
+                    # Recalculate Avg Price from Lots (Weighted Avg)
+                    # Or simple cumulative: (old_total + new_cost) / new_shares
                     if p.shares > 0:
                         p.avg_price = p.total_invested / p.shares
                     
@@ -212,16 +221,38 @@ class Backtester:
                 
                 self.cash += proceeds
                 p.shares -= qty
-                p.total_invested = p.shares * p.avg_price
+                
+                # FIFO Logic: Consume Lots
+                shares_to_remove = qty
+                while shares_to_remove > 0 and p.lots:
+                    first_lot = p.lots[0]
+                    if first_lot.shares <= shares_to_remove:
+                        # Consume entire lot
+                        shares_to_remove -= first_lot.shares
+                        p.lots.pop(0)
+                        # We don't track realized PnL per lot here yet, but could.
+                    else:
+                        # Partial lot
+                        first_lot.shares -= shares_to_remove
+                        shares_to_remove = 0
+                
+                # Recalculate State from Remaining Lots
+                if p.shares > 0 and p.lots:
+                    p.total_invested = sum(lot.shares * lot.price for lot in p.lots)
+                    p.avg_price = p.total_invested / p.shares
+                else:
+                    # Logic safety if float precision issues or empty
+                    p.total_invested = 0.0
+                    p.avg_price = 0.0
+                    if p.shares > 0 and not p.lots:
+                        # Should not happen if logic is correct
+                        p.lots = [] 
                 
                 # Log Event
                 if "HARD_STOP" in order.reason:
                     self.daily_events["hard_stops"].append(order.ticker)
                 
                 if "TRAILING_STOP" in order.reason:
-                    # Calculate trigger return? 
-                    # If we had highest_close tracked, we can estimate drop?
-                    # or just log ticker.
                     self.daily_events["trailing_stops"].append({
                         "ticker": order.ticker,
                         "price": price
@@ -231,10 +262,17 @@ class Backtester:
                      del self.positions[order.ticker]
                 else:
                     if "TRAILING_STOP_HALF" in order.reason:
-                        p.avg_price = price
-                        p.total_invested = p.shares * price
+                        # User Request: DO NOT RESET AVG PRICE. 
+                        # We already updated avg_price via FIFO above.
+                        # However, we DO reset highest_close to current price 
+                        # to essentially "reset" the trailing stop base 
+                        # (otherwise it might trigger again immediately if price < old_highest * 0.9).
+                        # Or should we keep highest_close?
+                        # Standard Trailing Stop: If hit, usually closes FULL.
+                        # Partial Trailing Stop: Often resets the "Trailing" watermark for the remainder.
+                        # Let's reset the watermark to current price.
                         p.highest_close = price 
-                        logger.info(f"Executed Trailing Stop Half for {order.ticker}. Reset position @ {price}")
+                        logger.info(f"Executed Trailing Stop Half for {order.ticker}. Remainder Avg: {p.avg_price:.2f}, High Watermark Reset to: {price}")
 
     def record_state(self, date, data_map):
         equity = self.cash

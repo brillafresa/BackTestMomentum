@@ -62,9 +62,9 @@ class FMSCalculator:
         if (extreme_days > 0.30).any():
             return True
             
-        # 2. Repetitive Downside Risk: < -7% counts >= 4 in last 20 days
+        # 2. Repetitive Downside Risk: < -10% counts >= 4 in last 20 days
         severe_days = daily_downside_risk.tail(20)
-        if (severe_days < -0.07).sum() >= 4:
+        if (severe_days < -0.10).sum() >= 4:
             return True
             
         return False
