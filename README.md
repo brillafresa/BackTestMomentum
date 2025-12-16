@@ -1,6 +1,6 @@
 # Event-Driven Momentum Backtesting System
 
-![Version](https://img.shields.io/badge/version-v1.4.0-blue)
+![Version](https://img.shields.io/badge/version-v1.5.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-green)
 
 A sophisticated backtesting system simulating a "Daily Installment Buying & Selling" strategy using Monte Carlo methods.
@@ -83,8 +83,7 @@ This system is designed to backtest a specific momentum-based investment strateg
 ### Configuration
 *   **Universe Inputs**: Place/Update CSV files in `universe/`.
     *   `screened_universe.csv`
-    *   `korean_universe.csv`
-    *   `watchlist_free.csv`
+    *   `korean_universe.csv` (Excluded)
 *   **Simulation Parameters**: Edit `src/main.py` to change:
     *   `days_per_sim`: Duration of simulation.
     *   `n_simulations`: Number of Monte Carlo runs.
@@ -95,8 +94,8 @@ The strategy implements:
 1.  **Accumulation**: Daily installment buying of top FMS stocks.
 2.  **Liquidation**: Value-based selling rules. Forces max **1 stock per day** into liquidation if cash (incl. projected sales) is insufficient.
 3.  **Risk Management (Intraday)**:
-    *   **Hard Stop**: Triggered if Intraday Low $\le$ -7% (Immediate Market Sell).
+    *   **Hard Stop**: Triggered if Intraday Low $\le$ -10% (Immediate Market Sell).
     *   **Trailing Stop**: Defines High based on **Prior Day Close**.
-        *   Activation: Prior Day Close $\ge$ +7%.
-        *   Trigger: Intraday Low $\le$ Highest Prior Close -7%.
+        *   Activation: Prior Day Close $\ge$ +10%.
+        *   Trigger: Intraday Low $\le$ Highest Prior Close -10%.
         *   Action: 50% Intraday Market Sell & Position Reset.

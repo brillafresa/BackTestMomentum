@@ -4,11 +4,11 @@ This is an Event-Driven Backtesting System for a momentum strategy. It uses Pyth
 # Core Principles
 - **Data Integrity**: Always use `DataFetcher` with backoff. Do not hammer APIs. Check `data/` cache first via `StorageManager`.
 - **Event-Driven**: The `Backtester` loop drives everything day-by-day. Do not look ahead.
-- **Dynamic Universe**: The universe is NOT static. It changes daily based on `UniverseSimulator`.
 - **Filesystem**:
     - Input CSVs are in `universe/`.
     - Outputs go to `logs/`.
     - Source code is in `src/`.
+- **Global Focus**: The strategy allows ONLY US/Global stocks. Korean (`.KS`, `.T`) tickers are explicitly excluded.
 
 # Coding Standards
 - Use Python PEP8.
