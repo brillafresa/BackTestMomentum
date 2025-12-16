@@ -1,6 +1,6 @@
 # Event-Driven Momentum Backtesting System
 
-![Version](https://img.shields.io/badge/version-v1.5.0-blue)
+![Version](https://img.shields.io/badge/version-v1.6.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-green)
 
 A sophisticated backtesting system simulating a "Daily Installment Buying & Selling" strategy using Monte Carlo methods.
@@ -8,7 +8,7 @@ A sophisticated backtesting system simulating a "Daily Installment Buying & Sell
 ## Overview
 This system is designed to backtest a specific momentum-based investment strategy. **Updated v1.4.0** features:
 *   **FMS Logic v2**: Updated scoring formula to match `brillafresa/Momentum` (Includes $R^2$ stability metric).
-*   **Improved Liquidation Logic**: Fixed massive sell-off bug by correctly accounting for projected cash proceeds.
+*   **Improved Liquidation Logic**: Fixed massive sell-off bug and implemented **FIFO** accounting for positions.
 *   **Structured Logging**: Snapshots are now organized by `Simulation_ID/Run_ID` for better traceability.
 *   **Dynamic Universe Regeneration**: Reconstructs the investment universe historically based on Finviz-like filters (Price, Volume, SMA, etc.).
 *   **Robust Data Fetching**: Handles throttling and errors with exponential backoff and localized Parquet caching.
@@ -91,11 +91,11 @@ This system is designed to backtest a specific momentum-based investment strateg
 
 ## Strategy Logic
 The strategy implements:
-1.  **Accumulation**: Daily installment buying of top FMS stocks.
-2.  **Liquidation**: Value-based selling rules. Forces max **1 stock per day** into liquidation if cash (incl. projected sales) is insufficient.
+1.  **Accumulation**: Daily installment buying of top FMS stocks. (Min 1 share forced if price > budget).
+2.  **Liquidation**: Value-based selling rules (FIFO). Forces max **1 stock per day** into liquidation if cash (incl. projected sales) is insufficient.
 3.  **Risk Management (Intraday)**:
     *   **Hard Stop**: Triggered if Intraday Low $\le$ -10% (Immediate Market Sell).
     *   **Trailing Stop**: Defines High based on **Prior Day Close**.
         *   Activation: Prior Day Close $\ge$ +10%.
         *   Trigger: Intraday Low $\le$ Highest Prior Close -10%.
-        *   Action: 50% Intraday Market Sell & Position Reset.
+        *   Action: 50% Intraday Market Sell (FIFO).

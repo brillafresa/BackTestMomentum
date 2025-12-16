@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.6.0] - 2025-12-16
+### Added
+- Feature: **FIFO Accounting** for Position Cost Basis (Buy Lots).
+- Feature: Minimum Buy Rule (Force 1 share minimum even if price > daily budget).
+
+### Changed
+- Strategy: FMS Disqualification "Downside Risk" threshold increased from -7% to **-10%**.
+- Strategy: Trailing Stop no longer resets average price; it preserves original cost basis of remaining shares.
+- Documentation: Updated strategy description to clarify Accumulation vs Liquidation rules.
+
 ## [v1.5.0] - 2025-12-16
 ### Added
 - Feature: Exclude Korean stocks (`.KS`, `.T`) from Universe to focus on US/Global momentum.

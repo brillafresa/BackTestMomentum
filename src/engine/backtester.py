@@ -168,8 +168,9 @@ class Backtester:
 
             # Handle Value-based Orders
             if order.quantity == -1: # Buy 100k Value
+                # User Request: Ensure at least 1 share if price > 100k
                 qty = int(100_000 / price)
-                if qty == 0: continue
+                if qty == 0: qty = 1 # Force 1 share minimum
                 order.quantity = qty
             
             if order.quantity == -2: # Sell 200k Value
