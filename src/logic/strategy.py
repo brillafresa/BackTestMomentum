@@ -212,12 +212,22 @@ class StrategyEngine:
                      potential_buys.remove(victim_ticker)
 
         # Generate Final Orders
+        buy_orders_temp = []
         for ticker in potential_buys + new_buys:
             if ticker in positions and positions[ticker].status == PositionStatus.LIQUIDATING:
                 continue
             
             tv = self._get_target_value(ticker, universe_fms, fms_ranks)
-            orders.append(Order(ticker, SignalType.BUY, 0, target_value=tv))
+            fms_val = -999.0
+            if len(universe_fms) > 0 and ticker in universe_fms.index:
+                fms_val = universe_fms.loc[ticker, 'FMS']
+                
+            buy_orders_temp.append((fms_val, Order(ticker, SignalType.BUY, 0, target_value=tv)))
+            
+        # Sort descending by FMS to prioritize top momentum stocks when cash is constrained
+        buy_orders_temp.sort(key=lambda x: x[0], reverse=True)
+        for _, order in buy_orders_temp:
+            orders.append(order)
 
         for ticker, p in positions.items():
             if ticker in positions_to_close_intraday:
