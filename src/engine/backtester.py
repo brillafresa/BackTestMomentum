@@ -167,15 +167,12 @@ class Backtester:
                  continue
 
             # Handle Value-based Orders
-            if order.quantity == -1: # Buy 100k Value
-                # User Request: Ensure at least 1 share if price > 100k
-                qty = int(100_000 / price)
-                if qty == 0: qty = 1 # Force 1 share minimum
-                order.quantity = qty
-            
-            if order.quantity == -2: # Sell 200k Value
-                qty = int(200_000 / price)
-                if qty == 0: continue 
+            if order.target_value is not None:
+                qty = int(order.target_value / price)
+                if qty == 0 and order.signal_type == SignalType.BUY:
+                    qty = 1 # Force 1 share minimum for buys
+                elif qty == 0 and order.signal_type == SignalType.SELL:
+                    continue # Ignore sells that evaluate to 0 shares due to small amounts
                 order.quantity = qty
 
             cost = order.quantity * price

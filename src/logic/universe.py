@@ -87,6 +87,11 @@ class UniverseSimulator:
             if current_idx < 200:
                 continue
 
+            # Bypass strict Finviz screening for Korean universe
+            if str(ticker).upper().endswith('.KS') or str(ticker).upper().endswith('.KQ'):
+                valid_symbols.append(ticker)
+                continue
+
             # 3. Dynamic Filters
             # Calculate metrics at 'current_idx'
             

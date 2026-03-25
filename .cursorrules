@@ -8,8 +8,7 @@ This is an Event-Driven Backtesting System for a momentum strategy. It uses Pyth
     - Input CSVs are in `universe/`.
     - Outputs go to `logs/`.
     - Source code is in `src/`.
-- **Global Focus**: The strategy allows ONLY US/Global stocks. Korean (`.KS`, `.T`) tickers are explicitly excluded.
-
+- **Global Focus**: The strategy allows both US/Global stocks and Korean (`.KS`, `.KQ`) tickers.
 # Coding Standards
 - Use Python PEP8.
 - Use Type Hints (`typing.List`, `typing.Dict`, etc).

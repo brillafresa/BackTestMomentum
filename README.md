@@ -1,16 +1,16 @@
 # Event-Driven Momentum Backtesting System
 
-![Version](https://img.shields.io/badge/version-v1.6.0-blue)
+![Version](https://img.shields.io/badge/version-v1.7.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-green)
 
 A sophisticated backtesting system simulating a "Daily Installment Buying & Selling" strategy using Monte Carlo methods.
 
 ## Overview
 This system is designed to backtest a specific momentum-based investment strategy. **Updated v1.4.0** features:
-*   **FMS Logic v2**: Updated scoring formula to match `brillafresa/Momentum` (Includes $R^2$ stability metric).
+*   **FMS Logic v3**: Highly advanced nonlinear momentum scoring assessing robust trend strength, geometrical formations (EMA shape/curvature), and conditional downside penalties. Includes KOSPI & KOSDAQ alongside US markets.
 *   **Improved Liquidation Logic**: Fixed massive sell-off bug and implemented **FIFO** accounting for positions.
 *   **Structured Logging**: Snapshots are now organized by `Simulation_ID/Run_ID` for better traceability.
-*   **Dynamic Universe Regeneration**: Reconstructs the investment universe historically based on Finviz-like filters (Price, Volume, SMA, etc.).
+*   **Dynamic Universe Regeneration**: Reconstructs the investment universe historically based on Finviz-like filters (Price, Volume, SMA, etc.), including segmented Korean tracking.
 *   **Robust Data Fetching**: Handles throttling and errors with exponential backoff and localized Parquet caching.
 *   **Event-Driven Engine**: Simulates daily trading with mark-to-market accuracy.
 *   **Intraday Risk Management**: Executes Stop Loss and Trailing Stop orders immediately during the day if thresholds are breached by intraday Low prices.

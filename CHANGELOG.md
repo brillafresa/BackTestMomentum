@@ -2,8 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
-## [v1.6.0] - 2025-12-16
+## [v1.7.0] - 2026-03-25
 ### Added
+- Feature: **FMS Logic v3** integrated from base Momentum project. Now includes 14+ non-linear indicators (EMA shapes, Drawdown penalties).
+- Feature: KOSPI (`.KS`) and KOSDAQ (`.KQ`) universe formally included via updated `korean_universe.csv`.
+- Feature: Dynamic position pyramiding tiers (30만/20만/10만 원) according to FMS ranks.
+- Feature: Strict 100-position limit cap injected into execution engine.
+
+### Changed
+- Strategy: FMS Penalty disqualification (-999) now supports continuing daily minimal accumulation until EMA trend breaks, preventing abrupt washouts.
+- Docs: Overhauled `STRATEGY_DESCRIPTION.md` to reflect advanced logic variables and sizing behaviors.
+
+## [v1.6.0] - 2025-12-16
 - Feature: **FIFO Accounting** for Position Cost Basis (Buy Lots).
 - Feature: Minimum Buy Rule (Force 1 share minimum even if price > daily budget).
 

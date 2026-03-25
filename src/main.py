@@ -20,7 +20,12 @@ def prepare_data(master_list, storage, sample_size=None):
     fetcher = DataFetcher()
     
     if sample_size:
-        subset = master_list[:sample_size]
+        # Mix 30 US and 20 Korean symbols to ensure cross-market testing
+        us_subset = [s for s in master_list if not (s.endswith('.KS') or s.endswith('.KQ'))][:30]
+        kr_subset = [s for s in master_list if s.endswith('.KS') or s.endswith('.KQ')][:20]
+        subset = us_subset + kr_subset
+        if not subset:
+            subset = master_list[:sample_size]
         logger.info(f"Preparing data for {len(subset)} symbols (DRY RUN SUBSET)...")
     else:
         subset = master_list

@@ -32,7 +32,8 @@ class SymbolLoader:
         
         # Add sources as requested
         symbols.update(self.load_csv_symbols("universe/screened_universe.csv"))
-        # Note: korean_universe.csv and watchlist_free.csv are excluded.
+        symbols.update(self.load_csv_symbols("universe/korean_universe.csv"))
+        # Note: watchlist_free.csv is excluded.
 
         
         return sorted(list(symbols))
