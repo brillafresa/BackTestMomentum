@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.7.1] - 2026-03-25
+
+### Fixed (Hotfixes)
+* **KOSPI/KOSDAQ Universe Screener Fix**: Bypassed strict US-centric Finviz numerical screens (price > $10, 300k volume) for Korean stocks, correctly injecting them directly into the daily FMS evaluation.
+* **Insufficient Cash Rule (`strategy.py`)**: Modified the daily order generation system to sort potential buy candidates (both new and currently accumulating) by FMS rank natively, ensuring cash is always allocated to the highest momentum stocks first.
+* **Accumulation Limit Clarification**: Corrected the `max_positions` restriction logic to solely bound the number of `ACCUMULATING` stocks to 100, effectively freeing up slots previously incorrectly filled by `LIQUIDATING` (selling) positions.
+* **Data Cleansing**: Cleaned up parsing anomalies and malformed whitespace in `korean_universe.csv` which was blocking Pandas imports.
+
 ## [v1.7.0] - 2026-03-25
 ### Added
 - Feature: **FMS Logic v3** integrated from base Momentum project. Now includes 14+ non-linear indicators (EMA shapes, Drawdown penalties).
