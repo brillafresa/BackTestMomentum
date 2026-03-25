@@ -140,7 +140,8 @@ class StrategyEngine:
                     potential_buys.append(ticker)
 
         # 4. Entry Signals (New Buys under Max positions cap)
-        remaining_spots = self.max_positions - len(positions)
+        accumulating_count = sum(1 for p in positions.values() if p.status == PositionStatus.ACCUMULATING)
+        remaining_spots = self.max_positions - accumulating_count
         new_buys = []
         
         if remaining_spots > 0 and len(universe_fms) > 0:
