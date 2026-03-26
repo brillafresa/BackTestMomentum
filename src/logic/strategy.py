@@ -186,8 +186,11 @@ class StrategyEngine:
              
              sorted_holdings.sort(key=lambda x: x[1])
              
-             victim_ticker = None
+             liquidated_count = 0
              for tick, fms in sorted_holdings:
+                 if current_projected_cash >= buy_capital_needed or liquidated_count >= 10:
+                     break
+                 
                  if fms <= -999.0:
                      df = data_map.get(tick)
                      if df is not None:
@@ -196,40 +199,31 @@ class StrategyEngine:
                          if not np.isnan(ema20) and close > ema20:
                              continue
                  
-                 victim_ticker = tick
-                 break
-             
-             if victim_ticker:
-                 p = positions[victim_ticker]
+                 p = positions[tick]
                  p.status = PositionStatus.LIQUIDATING
-                 df = data_map.get(victim_ticker)
+                 df = data_map.get(tick)
                  price = df['Close'].iloc[-1] if df is not None else 0
                  
                  p.liquidation_start_total_val = p.shares * price
                  p.liquidation_start_shares = p.shares
                  p.liquidation_days_passed = 0
                  
-                 if victim_ticker in potential_buys:
-                     potential_buys.remove(victim_ticker)
+                 if tick in potential_buys:
+                     potential_buys.remove(tick)
+                     
+                 curr_val = p.shares * price
+                 proceeds = 0.0
+                 if curr_val <= 1000000:
+                     if curr_val < 200000: proceeds = curr_val
+                     else: proceeds = 200000.0
+                 else:
+                     proceeds = curr_val / 20.0
+                 current_projected_cash += proceeds
+                 
+                 liquidated_count += 1
 
         # Generate Final Orders
-        buy_orders_temp = []
-        for ticker in potential_buys + new_buys:
-            if ticker in positions and positions[ticker].status == PositionStatus.LIQUIDATING:
-                continue
-            
-            tv = self._get_target_value(ticker, universe_fms, fms_ranks)
-            fms_val = -999.0
-            if len(universe_fms) > 0 and ticker in universe_fms.index:
-                fms_val = universe_fms.loc[ticker, 'FMS']
-                
-            buy_orders_temp.append((fms_val, Order(ticker, SignalType.BUY, 0, target_value=tv)))
-            
-        # Sort descending by FMS to prioritize top momentum stocks when cash is constrained
-        buy_orders_temp.sort(key=lambda x: x[0], reverse=True)
-        for _, order in buy_orders_temp:
-            orders.append(order)
-
+        # Generate SELL Orders FIRST (To ensure cash is freed up before buys)
         for ticker, p in positions.items():
             if ticker in positions_to_close_intraday:
                 continue
@@ -256,5 +250,23 @@ class StrategyEngine:
                 
                 if qty_to_sell > 0:
                      orders.append(Order(ticker, SignalType.SELL, qty_to_sell))
+
+        # Generate BUY Orders SECOND (So they can utilize the cash from the SELL orders)
+        buy_orders_temp = []
+        for ticker in potential_buys + new_buys:
+            if ticker in positions and positions[ticker].status == PositionStatus.LIQUIDATING:
+                continue
+            
+            tv = self._get_target_value(ticker, universe_fms, fms_ranks)
+            fms_val = -999.0
+            if len(universe_fms) > 0 and ticker in universe_fms.index:
+                fms_val = universe_fms.loc[ticker, 'FMS']
+                
+            buy_orders_temp.append((fms_val, Order(ticker, SignalType.BUY, 0, target_value=tv)))
+            
+        # Sort descending by FMS to prioritize top momentum stocks when cash is constrained
+        buy_orders_temp.sort(key=lambda x: x[0], reverse=True)
+        for _, order in buy_orders_temp:
+            orders.append(order)
 
         return orders

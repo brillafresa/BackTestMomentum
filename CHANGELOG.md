@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.8.0] - 2026-03-26
+
+### Changed
+* **Order Execution Sequence (`backtester.py`, `strategy.py`)**: Completely refactored the order generation and engine execution sequence. All SELL orders (liquidating) are rigorously processed BEFORE BUY orders (accumulating). This ensures that cash generated from today's liquidations is immediately available to fund today's buys, preventing false 'insufficient cash' failures.
+* **Strategy (`strategy.py`)**: Increased the maximum daily limit of forced liquidating stocks from 1 to 10 when cash is insufficient.
+
 ## [v1.7.1] - 2026-03-25
 
 ### Fixed (Hotfixes)

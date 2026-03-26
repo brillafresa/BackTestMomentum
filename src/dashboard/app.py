@@ -109,7 +109,7 @@ with st.sidebar:
     st.caption(f"갱신 주기: {refresh_rate}초")
 
 # --- MAIN CONTENT ---
-st.subheader("🚀 모멘텀 전략 실시간 대시보드 v1.7.1")
+st.subheader("🚀 모멘텀 전략 실시간 대시보드 v1.8.0")
 
 data = load_data()
 

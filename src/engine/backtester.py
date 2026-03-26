@@ -150,7 +150,9 @@ class Backtester:
             logger.info(f"[{date.date()}] Equity: {current_equity:,.0f} KRW | Return: {return_pct:.2f}%")
 
     def execute_orders(self, orders: List[Order], execute_date: pd.Timestamp):
-        for order in orders:
+        # Guarantee that SELL orders are executed before BUY orders to free up cash
+        sorted_orders = sorted(orders, key=lambda o: 0 if o.signal_type == SignalType.SELL else 1)
+        for order in sorted_orders:
             # 1. Price Determination
             price = 0.0
             
