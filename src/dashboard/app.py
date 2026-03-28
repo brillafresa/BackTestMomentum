@@ -6,9 +6,11 @@ import os
 import time
 import plotly.express as px
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import subprocess
 import signal
 import sys
+import yfinance as yf
 
 # Config
 st.set_page_config(
@@ -44,6 +46,26 @@ def load_data():
         return data
     except Exception as e:
         return None
+
+@st.cache_data(ttl=3600)
+def fetch_vix_data(start_date, end_date):
+    try:
+        end_date_dt = pd.to_datetime(end_date) + pd.Timedelta(days=1)
+        vix = yf.download('^VIX', start=start_date, end=end_date_dt, progress=False, auto_adjust=False)
+        if not vix.empty:
+            if isinstance(vix.columns, pd.MultiIndex):
+                vix.columns = ['_'.join(c).strip() for c in vix.columns.values]
+            vix = vix.reset_index()
+            
+            date_col = [c for c in vix.columns if 'Date' in c][0]
+            close_col = [c for c in vix.columns if 'Close' in c][0]
+            
+            vix = vix.rename(columns={date_col: 'date', close_col: 'vix'})
+            vix['date'] = pd.to_datetime(vix['date'])
+            return vix[['date', 'vix']]
+    except Exception:
+        pass
+    return pd.DataFrame()
 
 # --- Sidebar CONTROLS ---
 with st.sidebar:
@@ -109,7 +131,7 @@ with st.sidebar:
     st.caption(f"갱신 주기: {refresh_rate}초")
 
 # --- MAIN CONTENT ---
-st.subheader("🚀 모멘텀 전략 실시간 대시보드 v1.8.1")
+st.subheader("🚀 모멘텀 전략 실시간 대시보드 v1.8.2")
 
 data = load_data()
 
@@ -202,13 +224,24 @@ with c1:
     if has_benchmark:
         df_hist['voo_index'] = (1 + df_hist['voo_return']) * 100
         
-    fig_eq = go.Figure()
-    fig_eq.add_trace(go.Scatter(x=df_hist['date'], y=df_hist['strategy_index'], mode='lines', name='전략 (Base 100)'))
+    vix_df = fetch_vix_data(df_hist['date'].min(), df_hist['date'].max())
+    if not vix_df.empty:
+        df_hist = pd.merge(df_hist, vix_df, on='date', how='left')
+        df_hist['vix'] = df_hist['vix'].ffill()
+
+    fig_eq = make_subplots(specs=[[{"secondary_y": True}]])
+    
+    fig_eq.add_trace(go.Scatter(x=df_hist['date'], y=df_hist['strategy_index'], mode='lines', name='전략 (Base 100)'), secondary_y=False)
+    
     if has_benchmark:
-        fig_eq.add_trace(go.Scatter(x=df_hist['date'], y=df_hist['voo_index'], mode='lines', name='VOO (Base 100)', line=dict(dash='dot')))
-        
-    fig_eq.update_layout(title='성장 곡선 (Log Scale, Base 100)', height=350, margin=dict(l=20, r=20, t=40, b=20),
-                         yaxis_type="log", hovermode="x unified")
+        fig_eq.add_trace(go.Scatter(x=df_hist['date'], y=df_hist['voo_index'], mode='lines', name='VOO (Base 100)', line=dict(dash='dot')), secondary_y=False)
+
+    if not vix_df.empty and 'vix' in df_hist.columns:
+        fig_eq.add_trace(go.Scatter(x=df_hist['date'], y=df_hist['vix'], mode='lines', name='VIX 지수', line=dict(color='red', width=1, dash='dash')), secondary_y=True)
+
+    fig_eq.update_layout(title='성장 곡선 (Log Scale) & VIX', height=350, margin=dict(l=20, r=20, t=40, b=20), hovermode="x unified")
+    fig_eq.update_yaxes(title_text="Base 100 (Log)", type='log', secondary_y=False)
+    fig_eq.update_yaxes(title_text="VIX 지수", secondary_y=True, showgrid=False)
 
     if x_range:
         fig_eq.update_xaxes(range=x_range)

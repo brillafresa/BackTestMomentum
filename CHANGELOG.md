@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.8.2] - 2026-03-28
+
+### Added
+- VIX Index dynamic overlay on the Dashboard's Growth Curve chart. Implemented `yfinance` real-time fetching logic directly inside `app.py` to display the VIX correlation against strategy returns during flash crashes.
+
 ## [v1.8.1] - 2026-03-28
 
 ### Fixed
