@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.8.1] - 2026-03-28
+
+### Fixed
+* **Dashboard (`app.py`)**: Fixed the Portfolio Composition (Cumulative Area) graph to correctly represent the daily evaluation value of all holdings (both Accumulating and Liquidating) and accurately stack the remaining Cash balance so the total height perfectly matches the Total Equity curve.
+
 ## [v1.8.0] - 2026-03-26
 
 ### Changed

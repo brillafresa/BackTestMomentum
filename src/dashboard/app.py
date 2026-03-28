@@ -109,7 +109,7 @@ with st.sidebar:
     st.caption(f"갱신 주기: {refresh_rate}초")
 
 # --- MAIN CONTENT ---
-st.subheader("🚀 모멘텀 전략 실시간 대시보드 v1.8.0")
+st.subheader("🚀 모멘텀 전략 실시간 대시보드 v1.8.1")
 
 data = load_data()
 
@@ -218,26 +218,34 @@ with c2:
     holdings_records = []
     for day_rec in history:
         d = day_rec['date']
+        
+        # Add Cash
+        holdings_records.append({
+            'date': d,
+            'ticker': '현금(Cash)',
+            'value': day_rec.get('cash', 0)
+        })
+        
+        # Add Stocks
         for h in day_rec.get('holdings', []):
-             if h['status'] == 'ACCUMULATING':
-                holdings_records.append({
-                    'date': d,
-                    'ticker': h['ticker'],
-                    'invested': h['invested']
-                })
+            holdings_records.append({
+                'date': d,
+                'ticker': h['ticker'],
+                'value': h['invested']  # in backtester.py 'invested' is actually shares * current_price (daily value)
+            })
     
     if holdings_records:
         df_holdings = pd.DataFrame(holdings_records)
         df_holdings['date'] = pd.to_datetime(df_holdings['date'])
         
-        fig_hold = px.area(df_holdings, x='date', y='invested', color='ticker', title='포트폴리오 구성 (누적)',
+        fig_hold = px.area(df_holdings, x='date', y='value', color='ticker', title='포트폴리오 구성 (누적)',
                            line_group='ticker')
         fig_hold.update_layout(height=350, margin=dict(l=20, r=20, t=40, b=20), showlegend=False)
         if x_range:
              fig_hold.update_xaxes(range=x_range)
         st.plotly_chart(fig_hold, use_container_width=True, key=f"chart_hold_{len(history)}")
     else:
-        st.info("보유 종목 없음")
+        st.info("데이터 없음")
 
 # --- DAILY EVENTS ---
 st.markdown("##### 📝 금일 이벤트")
