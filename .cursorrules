@@ -9,6 +9,9 @@ This is an Event-Driven Backtesting System for a momentum strategy. It uses Pyth
     - Outputs go to `logs/`.
     - Source code is in `src/`.
 - **Global Focus**: The strategy allows both US/Global stocks and Korean (`.KS`, `.KQ`) tickers.
+- **Universe CSV**: `universe/screened_universe.csv` is the US **master ticker pool** (regenerate with `python -m src.data.us_listed_universe` or `build_universe.bat`). Daily eligibility is computed in `UniverseSimulator`, not by the CSV alone. FMS uses KRW-scaled prices for US/JP (`src/data/fx_loader.py`). FMS z-scores for core terms use **ACCUMULATING** positions as the reference set (excludes **LIQUIDATING**), analogous to Momentum’s watchlist `z_ref`; fallback to universe `_z` if fewer than two reference tickers.
+- **Version**: `src/metadata.py` (`APP_VERSION`). Keep README badge and CHANGELOG in sync when bumping. Human-oriented workflow notes: `DEVELOPMENT.md` (do not duplicate long rules text here vs README—this file wins for AI).
+
 # Coding Standards
 - Use Python PEP8.
 - Use Type Hints (`typing.List`, `typing.Dict`, etc).

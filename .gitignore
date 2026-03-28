@@ -9,7 +9,10 @@ venv/
 # Data
 /data/
 
-logs/
+# Runtime logs (keep logs/README.md for discoverability)
+logs/*
+!logs/README.md
+
 scan_results/
 
 # Editor

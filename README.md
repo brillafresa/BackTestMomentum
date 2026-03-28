@@ -1,12 +1,12 @@
 # Event-Driven Momentum Backtesting System
 
-![Version](https://img.shields.io/badge/version-v1.8.2-blue)
+![Version](https://img.shields.io/badge/version-v1.8.5-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-green)
 
 A sophisticated backtesting system simulating a "Daily Installment Buying & Selling" strategy using Monte Carlo methods.
 
 ## Overview
-This system is designed to backtest a specific momentum-based investment strategy. **Updated v1.4.0** features:
+This system backtests a momentum “daily installment” style strategy. **Highlights** (see `CHANGELOG.md` for versions):
 *   **FMS Logic v3**: Highly advanced nonlinear momentum scoring assessing robust trend strength, geometrical formations (EMA shape/curvature), and conditional downside penalties. Includes KOSPI & KOSDAQ alongside US markets.
 *   **Improved Liquidation Logic**: Fixed massive sell-off bug and implemented **FIFO** accounting for positions.
 *   **Structured Logging**: Snapshots are now organized by `Simulation_ID/Run_ID` for better traceability.
@@ -23,19 +23,24 @@ This system is designed to backtest a specific momentum-based investment strateg
 
 ## Project Structure
 ```
-├── data/               # Local cache for OHLCV data (Parquet)
-├── logs/               # Simulation reports and logs
+├── data/               # Local cache for OHLCV data (Parquet), gitignored
+├── logs/               # Runtime outputs (gitignored except logs/README.md)
 ├── src/                # Source code
-│   ├── data/           # Data fetching and storage
-│   ├── logic/          # Core strategy and universe logic
+│   ├── data/           # Data fetching, storage, FX, US listing builder
+│   ├── logic/          # Strategy, universe, FMS
 │   ├── engine/         # Backtester and Monte Carlo runner
-│   └── main.py         # Entry point
-├── universe/           # Input universe/watchlist CSV files
-├── venv/               # Python virtual environment
-├── requirements.txt    # Dependencies
-├── setup_env.bat       # Setup script (Windows)
-├── run_simulation.bat # Execution script (Windows)
-└── run_full_simulation.bat # Full scale execution script
+│   ├── dashboard/      # Streamlit UI
+│   ├── metadata.py     # APP_VERSION (single source; sync badge + CHANGELOG when bumping)
+│   └── main.py         # CLI entry point
+├── universe/           # Input CSV master lists
+├── CHANGELOG.md
+├── STRATEGY_DESCRIPTION.md
+├── DEVELOPMENT.md      # Workflow pointers (.cursorrules stays authoritative for rules)
+├── TODO.md / BUG_REPORTS.md  # Short signposts; real work in issue tracker
+├── requirements.txt
+├── setup_env.bat
+├── run_simulation.bat / run_full_simulation.bat / run_dashboard.bat
+└── build_universe.bat  # Regenerate universe/screened_universe.csv
 ```
 
 ## Getting Started
@@ -54,16 +59,18 @@ This system is designed to backtest a specific momentum-based investment strateg
     ```
     This creates a `venv` and installs dependencies.
 
+**Developers:** see `DEVELOPMENT.md` (version bump checklist, paths). AI/editor rules: `.cursorrules`.
+
 ### Usage
 **1. Default Dry Run (Fast Verification)**
-    Runs a small subset (top 50 symbols) for 60 days with 1 simulation. Good for testing logic.
+    Runs a **small fixed subset** (first 30 US + 20 Korean tickers from the sorted master list, or up to 50 symbols if no Korean tickers) for 60 days with 1 simulation. This is **not** FMS-ranked sampling—only a quick logic smoke test.
     ```cmd
     .\run_simulation.bat
     ```
     (Report: `logs/simulation_report_dry.csv` with VOO comparison)
 
-**2. Full Scale Simulation**
-    Runs the entire master list for 252 days with 1000 simulations. **Takes hours.**
+**2. Full Scale Simulation** (`python -m src.main --full`)
+    Fetches/prepares data for the **entire** master list (all symbols in `universe/*.csv`), then runs 252 days × 1000 simulations. **Takes hours.**
     ```cmd
     .\run_full_simulation.bat
     ```
@@ -81,13 +88,15 @@ This system is designed to backtest a specific momentum-based investment strateg
         *   **Auto-Refresh**: Configurable refresh rate.
 
 ### Configuration
-*   **Universe Inputs**: Place/Update CSV files in `universe/`.
-    *   `screened_universe.csv`
-    *   `korean_universe.csv` (Excluded)
-*   **Simulation Parameters**: Edit `src/main.py` to change:
-    *   `days_per_sim`: Duration of simulation.
-    *   `n_simulations`: Number of Monte Carlo runs.
-    *   `subset`: Symbol limit (remove slicing for full run).
+*   **Universe inputs** (`universe/`):
+    *   **`screened_universe.csv`**: US **master ticker pool** only. The live **Momentum** app can refresh a Finviz-based `screened_universe.csv` (point-in-time momentum screen); **this backtest repo** instead builds the file from **NASDAQ Trader** `nasdaqlisted.txt` + `otherlisted.txt` so the pool is “broad US-listed issues,” while **daily** eligibility still comes from `UniverseSimulator` on OHLCV. Regenerate with:
+        ```cmd
+        .\build_universe.bat
+        ```
+        or `python -m src.data.us_listed_universe -o universe\screened_universe.csv`. Each simulation day, `UniverseSimulator` applies price/volume/SMA/momentum filters **as of that date**—the CSV does not pre-score FMS.
+    *   **`korean_universe.csv`**: Korean tickers (`.KS` / `.KQ`), merged into the master list; Korean names bypass US-style numeric screens and go straight to FMS (see `STRATEGY_DESCRIPTION.md`).
+*   **Simulation parameters**: Edit `src/main.py` for `days_per_sim`, `n_simulations`, and dry-run subset behavior (`sample` / `prepare_data`).
+*   **FMS parity with Momentum**: US / `.T` FMS features use **KRW-scaled** prices (`src/data/fx_loader.py`). Z-scores for the main FMS terms use **ACCUMULATING positions only** as the reference batch (like Momentum’s `reference_prices_krw` from the watchlist): mean/std are taken over held **accumulating** names, excluding **liquidating** names. If fewer than two reference tickers have FMS rows that day, the engine falls back to universe-wide `_z`. Shape/streak terms stay universe `_z`, as in Momentum’s reference branch. Execution and marks still use local OHLC from yfinance.
 
 ## Strategy Logic
 The strategy implements:

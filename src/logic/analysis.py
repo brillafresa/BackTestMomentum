@@ -1,6 +1,6 @@
 import pandas as pd
 import numpy as np
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 from scipy.stats import linregress
 
 class FMSCalculator:
@@ -75,9 +75,75 @@ class FMSCalculator:
         return (x - m) / sd if sd and not np.isnan(sd) else x * 0.0
 
     @staticmethod
-    def calculate_fms(data_map: Dict[str, pd.DataFrame]) -> pd.DataFrame:
+    def _z_ref_momentum(
+        x: pd.Series,
+        ref_labels: List[str],
+    ) -> Optional[pd.Series]:
+        """
+        Same as Momentum ``z_ref``: mean/std from ``ref_labels`` rows only, applied to all ``x``.
+        Returns None if reference is too small or std is degenerate (caller falls back to ``_z``).
+        """
+        labels = [t for t in ref_labels if t in x.index]
+        if len(labels) < 2:
+            return None
+        ref_x = x.loc[labels].astype(float)
+        m = np.nanmean(ref_x)
+        sd = np.nanstd(ref_x)
+        if not sd or np.isnan(sd) or sd <= 0:
+            return None
+        return (x.astype(float) - m) / sd
+
+    @staticmethod
+    def _symbol_region(sym: str) -> str:
+        u = str(sym).upper().strip()
+        if u.endswith(".KS") or u.endswith(".KQ"):
+            return "KOR"
+        if u.endswith(".T"):
+            return "JPN"
+        return "USA"
+
+    @staticmethod
+    def _krw_price_series_for_fms(
+        ticker_sym: str,
+        df: pd.DataFrame,
+        fx_usdkrw: Optional[pd.Series],
+        fx_jpykrw: Optional[pd.Series],
+    ) -> pd.Series:
+        """
+        Match Momentum ``calculate_fms_for_batch``: US/JP prices scaled to KRW for FMS features.
+        Tradeability filters still use raw OHLC on ``df`` (unchanged).
+        """
+        price_col = "Adj Close" if "Adj Close" in df.columns else "Close"
+        s = df[price_col].dropna().astype(float)
+        if s.empty:
+            return s
+        region = FMSCalculator._symbol_region(ticker_sym)
+        if region == "USA" and fx_usdkrw is not None and not fx_usdkrw.empty:
+            fx = fx_usdkrw.reindex(s.index).ffill().bfill()
+            if fx.notna().any():
+                return (s * fx).dropna()
+        if region == "JPN" and fx_jpykrw is not None and not fx_jpykrw.empty:
+            fx = fx_jpykrw.reindex(s.index).ffill().bfill()
+            if fx.notna().any():
+                return (s * fx).dropna()
+        return s
+
+    @staticmethod
+    def calculate_fms(
+        data_map: Dict[str, pd.DataFrame],
+        fx_usdkrw: Optional[pd.Series] = None,
+        fx_jpykrw: Optional[pd.Series] = None,
+        reference_tickers: Optional[Set[str]] = None,
+    ) -> pd.DataFrame:
         """
         data_map: Dictionary {ticker: DataFrame (history up to current date)}
+
+        fx_usdkrw / fx_jpykrw: optional daily series (from ``load_fx_for_fms``) so US / JP
+        FMS matches Momentum's KRW-based ``_mom_snapshot`` when reference_prices are absent.
+
+        reference_tickers: When set (e.g. **ACCUMULATING** positions only), z-scores for the
+        main FMS terms follow Momentum's ``reference_prices_krw`` branch: mean/std are taken
+        over this subset only. Shape / streak terms stay universe-based ``_z`` like Momentum.
         """
         metrics = []
         tickers = []
@@ -90,8 +156,9 @@ class FMSCalculator:
             if FMSCalculator.calculate_tradeability_filters(df):
                 disqualified_tickers.add(ticker_sym)
             
-            price_col = 'Adj Close' if 'Adj Close' in df.columns else 'Close'
-            s = df[price_col].dropna()
+            s = FMSCalculator._krw_price_series_for_fms(
+                ticker_sym, df, fx_usdkrw, fx_jpykrw
+            )
             if s.empty:
                 continue
 
@@ -218,8 +285,11 @@ class FMSCalculator:
         P_R2_FLOOR = 0.734629
 
         _z = FMSCalculator._z
+        _z_ref = FMSCalculator._z_ref_momentum
         _smoothstep = FMSCalculator._smoothstep
-        
+
+        ref_labels = sorted(set(reference_tickers or set()) & set(df_m.index))
+
         r_1m = df_m['R_1M']
         r_3m = df_m['R_3M']
         r_6m = df_m['R_6M']
@@ -234,8 +304,9 @@ class FMSCalculator:
         w_high = _smoothstep(r2_clip, 0.90 - P_R2_TRANSITION_W, 0.90 + P_R2_TRANSITION_W)
         r2_mult = 0.2 + 0.4 * w_mid + 0.6 * w_high
         r2_eff_gated = pd.Series((r2_mult * r2_clip) * r2_strength, index=r2_3m.index)
-        
-        r2_term = _z(r2_eff_gated, disqualified_tickers)
+
+        zr = _z_ref(r2_eff_gated, ref_labels)
+        r2_term = zr if zr is not None else _z(r2_eff_gated, disqualified_tickers)
 
         # MaxDD
         max_dd = df_m['MaxDD']
@@ -243,26 +314,43 @@ class FMSCalculator:
         dd_soft = dd_mag.clip(upper=30.0)
         dd_hard = ((dd_mag - 30.0).clip(lower=0.0) ** 2) / (70.0 ** 2) * 70.0
         dd_combined = dd_soft + dd_hard
-        dd_penalty = _z(dd_combined, disqualified_tickers)
+        zr = _z_ref(dd_combined, ref_labels)
+        dd_penalty = zr if zr is not None else _z(dd_combined, disqualified_tickers)
 
-        # Vol20
+        # Vol20 (reference branch: 70th pct from ref vol, same as Momentum)
         vol20 = df_m['Vol20']
         v = vol20.clip(lower=0.0)
-        q = np.nanpercentile(v, 70) if not v.dropna().empty else 0.0
-        v_soft = v.clip(upper=q)
-        v_hard = (v - q).clip(lower=0.0) ** 1.5
-        v_combined = v_soft + v_hard
-        vol_penalty = _z(v_combined, disqualified_tickers)
+        if len(ref_labels) >= 2:
+            v_ref = v.loc[ref_labels]
+            q_ref = np.nanpercentile(v_ref, 70) if not v_ref.dropna().empty else np.nan
+            if np.isnan(q_ref):
+                q_ref = np.nanpercentile(v, 70) if not v.dropna().empty else 0.0
+            v_soft = v.clip(upper=q_ref)
+            v_hard = (v - q_ref).clip(lower=0.0) ** 1.5
+            v_combined = v_soft + v_hard
+            zr = _z_ref(v_combined, ref_labels)
+            vol_penalty = zr if zr is not None else _z(v_combined, disqualified_tickers)
+        else:
+            q = np.nanpercentile(v, 70) if not v.dropna().empty else 0.0
+            v_soft = v.clip(upper=q)
+            v_hard = (v - q).clip(lower=0.0) ** 1.5
+            v_combined = v_soft + v_hard
+            vol_penalty = _z(v_combined, disqualified_tickers)
 
-        r3_term = _z(r_3m, disqualified_tickers)
-        r6_term = _z(r_6m, disqualified_tickers)
-        ema_term = _z(df_m['AboveEMA50'], disqualified_tickers)
+        zr = _z_ref(r_3m, ref_labels)
+        r3_term = zr if zr is not None else _z(r_3m, disqualified_tickers)
+        zr = _z_ref(r_6m, ref_labels)
+        r6_term = zr if zr is not None else _z(r_6m, disqualified_tickers)
+        zr = _z_ref(df_m['AboveEMA50'], ref_labels)
+        ema_term = zr if zr is not None else _z(df_m['AboveEMA50'], disqualified_tickers)
 
         quality_mask = (r2_3m > 0.85) & (r_3m > 0.3) & (r_6m > 0.5)
         r1_good = pd.Series(np.where(quality_mask, r_1m, 0.0), index=r_1m.index)
         r1_bad = pd.Series(np.where(~quality_mask & (r_1m > 0.3), r_1m, 0.0), index=r_1m.index)
-        r1_pos = _z(r1_good, disqualified_tickers)
-        r1_neg = _z(r1_bad, disqualified_tickers)
+        zr = _z_ref(r1_good, ref_labels)
+        r1_pos = zr if zr is not None else _z(r1_good, disqualified_tickers)
+        zr = _z_ref(r1_bad, ref_labels)
+        r1_neg = zr if zr is not None else _z(r1_bad, disqualified_tickers)
 
         slope_term = _z(df_m['EMA20_slope_10d'], disqualified_tickers)
         curv_penalty_raw = df_m['EMA20_curv_20d'].clip(lower=0.0)

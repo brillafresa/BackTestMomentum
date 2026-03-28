@@ -155,7 +155,7 @@ class StrategyEngine:
                     if remaining_spots == 0:
                         break
 
-        # Liquidity Check (Lowest FMS forced liquidation max 1 per day if over-budget)
+        # Liquidity check: force lowest-FMS holdings into LIQUIDATING (up to 10 per day if still short)
         current_projected_cash = cash_balance
         
         for ticker, p in positions.items():

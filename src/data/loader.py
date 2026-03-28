@@ -25,7 +25,9 @@ class SymbolLoader:
 
     def get_master_list(self) -> List[str]:
         """
-        Returns a unique list of all symbols from screened_universe, korean_universe, etc.
+        Master ticker pool: ``universe/screened_universe.csv`` (US, e.g. from NASDAQ Trader
+        via ``python -m src.data.us_listed_universe``) plus ``universe/korean_universe.csv``.
+        Daily tradable sets are computed in ``UniverseSimulator``, not by these CSVs alone.
         """
         # Union of all sources
         symbols = set()

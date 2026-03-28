@@ -1,7 +1,6 @@
 
 import pandas as pd
 import numpy as np
-from datetime import timedelta
 from typing import List, Dict, Optional
 import logging
 import json
@@ -11,6 +10,7 @@ from src.logic.universe import UniverseSimulator
 from src.logic.analysis import FMSCalculator
 from src.logic.strategy import StrategyEngine, Position, Order, SignalType, PositionStatus
 from src.data.storage import StorageManager
+from src.data.fx_loader import load_fx_for_fms
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +78,8 @@ class Backtester:
     def run(self):
         # Generate business days
         dates = pd.date_range(start=self.start_date, end=self.end_date, freq='B')
-        
+        fx_usdkrw, fx_jpykrw = load_fx_for_fms()
+
         for i, date in enumerate(dates):
             if i == len(dates) - 1:
                 break 
@@ -104,7 +105,16 @@ class Backtester:
             
             # 3. FMS Calculation
             universe_map = data_map 
-            fms_df = FMSCalculator.calculate_fms(universe_map)
+            ref_watchlist = {
+                t for t, p in self.positions.items()
+                if p.status == PositionStatus.ACCUMULATING
+            }
+            fms_df = FMSCalculator.calculate_fms(
+                universe_map,
+                fx_usdkrw=fx_usdkrw,
+                fx_jpykrw=fx_jpykrw,
+                reference_tickers=ref_watchlist,
+            )
             
             # 4. Strategy Signal Generation
             orders = self.strategy.get_orders(date, self.positions, fms_df, data_map, self.cash)
@@ -134,8 +144,6 @@ class Backtester:
                      if t not in self.daily_events["new_liquidating"]:
                          self.daily_events["new_liquidating"].append(t)
 
-            # 6. Recording & JSON Stream
-            self.record_state(date, data_map)
             # 6. Recording & JSON Stream
             self.record_state(date, data_map)
             self.write_simulation_state(date)

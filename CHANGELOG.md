@@ -2,6 +2,39 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.8.5] - 2026-03-28
+
+### Added
+- `src/metadata.py` (`APP_VERSION`): single release version for CLI log line, Streamlit title, README badge, and docs.
+- `logs/README.md` (tracked): explains runtime log outputs while `logs/*` stays gitignored.
+- `DEVELOPMENT.md`, `TODO.md`, `BUG_REPORTS.md`: short maintainer signposts (issue tracker preferred for real work).
+
+### Changed
+- `.gitignore`: `logs/*` with `!logs/README.md` so the logs folder stays documented without committing run artifacts.
+- `README.md`: project tree and overview de-staled; developer pointer to `DEVELOPMENT.md` / `.cursorrules`.
+
+### Removed
+- Dead code: unused `run_simulation()` and `signal` import in `src/dashboard/app.py`; unused `timedelta` import in `backtester.py`; unused `pandas` import in `main.py`.
+- Misleading comment in `strategy.py` (liquidity rule referenced “max 1” per day; actual cap is 10).
+
+## [v1.8.4] - 2026-03-28
+
+### Changed
+- **FMS z-scores**: Main FMS terms now use **ACCUMULATING-only** holdings as the reference distribution (Momentum `reference_prices_krw` / `z_ref` analogue); **LIQUIDATING** positions are excluded. If fewer than two reference symbols qualify that day, fall back to universe-wide `_z`. EMA-shape / streak terms remain universe `_z` per Momentum’s reference branch.
+
+## [v1.8.3] - 2026-03-28
+
+### Added
+- `src/data/us_listed_universe.py` and `build_universe.bat`: build `universe/screened_universe.csv` from NASDAQ Trader `nasdaqlisted.txt` + `otherlisted.txt` (Test Issue `Y` excluded) for a broad US-listed master pool aligned with “filter inside the simulation” intent.
+- `src/data/fx_loader.py`: cached `KRW=X` / `JPY=X` series so FMS for US and `.T` symbols uses KRW-scaled prices like the Momentum project’s `calculate_fms_for_batch` path without watchlist reference.
+
+### Changed
+- `FMSCalculator.calculate_fms` applies FX scaling for USA/JPN tickers; documentation updated (`README.md`, `STRATEGY_DESCRIPTION.md`).
+- Regenerated `universe/screened_universe.csv` via the new script (~12k+ symbols).
+
+### Fixed
+- `backtester.py`: removed duplicate `record_state` call in the daily loop.
+
 ## [v1.8.2] - 2026-03-28
 
 ### Added

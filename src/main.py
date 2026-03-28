@@ -1,11 +1,11 @@
 
 import logging
 import os
-import pandas as pd
 from src.data.loader import SymbolLoader
 from src.data.storage import StorageManager
 from src.data.fetcher import DataFetcher
 from src.engine.monte_carlo import MonteCarloRunner
+from src.metadata import APP_VERSION
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
@@ -51,6 +51,7 @@ def main():
     parser = argparse.ArgumentParser(description='Momentum Backtest Simulation')
     parser.add_argument('--full', action='store_true', help='Run full scale simulation (All symbols, 1000 runs)')
     args = parser.parse_args()
+    logger.info("BackTestMomentum %s", APP_VERSION)
 
     if args.full:
         logger.info("Starting Event-Driven Backtesting System (FULL SCALE)...")

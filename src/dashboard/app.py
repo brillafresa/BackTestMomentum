@@ -1,3 +1,10 @@
+import sys
+from pathlib import Path
+
+# Streamlit may not put the repo root on sys.path (script lives under src/dashboard/).
+_ROOT = Path(__file__).resolve().parents[2]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
 
 import streamlit as st
 import pandas as pd
@@ -8,34 +15,21 @@ import plotly.express as px
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import subprocess
-import signal
-import sys
 import yfinance as yf
+
+from src.metadata import APP_VERSION
 
 # Config
 st.set_page_config(
-    page_title="모멘텀 전략 대시보드",
+    page_title=f"모멘텀 전략 대시보드 v{APP_VERSION}",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-LOG_FILE = "logs/simulation_state.json"
+LOG_FILE = str(_ROOT / "logs" / "simulation_state.json")
 
 if 'process' not in st.session_state:
     st.session_state.process = None
-
-def run_simulation(script_path):
-    if st.session_state.process is not None:
-        if st.session_state.process.poll() is None:
-             st.warning("이미 시뮬레이션이 실행 중입니다!")
-             return
-    
-    try:
-        p = subprocess.Popen([script_path], shell=True)
-        st.session_state.process = p
-        st.success(f"시뮬레이션 시작: {script_path}")
-    except Exception as e:
-        st.error(f"시뮬레이션 시작 실패: {e}")
 
 def load_data():
     if not os.path.exists(LOG_FILE):
@@ -92,7 +86,7 @@ with st.sidebar:
         # Use -m src.main to ensure absolute imports work
         cmd = [sys.executable, "-m", "src.main", "--full"]
         try:
-            p = subprocess.Popen(cmd)
+            p = subprocess.Popen(cmd, cwd=str(_ROOT))
             st.session_state.process = p
             st.success(f"시뮬레이션 시작: {' '.join(cmd)}")
         except Exception as e:
@@ -131,7 +125,7 @@ with st.sidebar:
     st.caption(f"갱신 주기: {refresh_rate}초")
 
 # --- MAIN CONTENT ---
-st.subheader("🚀 모멘텀 전략 실시간 대시보드 v1.8.2")
+st.subheader(f"🚀 모멘텀 전략 실시간 대시보드 v{APP_VERSION}")
 
 data = load_data()
 
