@@ -298,7 +298,15 @@ class Backtester:
             curr_price = 0
             if t in data_map:
                 curr_price = data_map[t]['Close'].iloc[-1]
-                equity += p.shares * curr_price
+            else:
+                df = self.storage.load_data(t)
+                if df is not None and not df[df.index <= date].empty:
+                    curr_price = df[df.index <= date]['Close'].iloc[-1]
+            
+            if curr_price <= 0 and p.shares > 0:
+                curr_price = p.avg_price
+                
+            equity += p.shares * curr_price
             
             holdings_list.append({
                 "ticker": t,
@@ -348,7 +356,8 @@ class Backtester:
         state = {
             "metadata": {
                 "start_date": self.start_date.strftime('%Y-%m-%d'),
-                "end_date": self.end_date.strftime('%Y-%m-%d')
+                "end_date": self.end_date.strftime('%Y-%m-%d'),
+                "initial_capital": self.initial_capital
             },
             "current_date": current_date.strftime('%Y-%m-%d'),
             "history": self.history
