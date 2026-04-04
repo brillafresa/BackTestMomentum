@@ -1,6 +1,6 @@
 import pandas as pd
 import numpy as np
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set
 from scipy.stats import linregress
 
 class FMSCalculator:

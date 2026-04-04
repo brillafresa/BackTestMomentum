@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.10.0] - 2026-04-04
+
+### Added
+- **Engine**: Injected Initial Seed Position feature. The backtester now forces a Day 1 purchase of 10M KRW worth of `VOO`, `QQQ`, `IAU`, and `102110.KS` to prevent "100% Cash / No Action" dry runs caused by empty dynamic universes. These seed tickers follow the default strategy liquidation rules from Day 2 onwards. (`main.py`, `backtester.py`)
+
 ## [v1.9.0] - 2026-04-04
 
 ### Changed

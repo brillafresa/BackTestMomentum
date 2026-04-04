@@ -18,6 +18,7 @@ def prepare_data(master_list, storage, sample_size=None):
     sample_size: If set, slice the master list.
     """
     fetcher = DataFetcher()
+    seed_symbols = ["VOO", "QQQ", "IAU", "102110.KS"]
     
     if sample_size:
         # Mix 30 US and 20 Korean symbols to ensure cross-market testing
@@ -26,10 +27,11 @@ def prepare_data(master_list, storage, sample_size=None):
         subset = us_subset + kr_subset
         if not subset:
             subset = master_list[:sample_size]
-        logger.info(f"Preparing data for {len(subset)} symbols (DRY RUN SUBSET)...")
+        subset = list(set(subset + seed_symbols))
+        logger.info(f"Preparing data for {len(subset)} symbols (DRY RUN SUBSET + SEED)...")
     else:
-        subset = master_list
-        logger.info(f"Preparing data for {len(subset)} symbols (FULL LIST)...")
+        subset = list(set(master_list + seed_symbols))
+        logger.info(f"Preparing data for {len(subset)} symbols (FULL LIST + SEED)...")
     
     count = 0
     for ticker in subset:

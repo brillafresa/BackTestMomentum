@@ -119,6 +119,14 @@ class Backtester:
             # 4. Strategy Signal Generation
             orders = self.strategy.get_orders(date, self.positions, fms_df, data_map, self.cash)
             
+            # --- START SEED INJECTION ---
+            if i == 0:
+                seed_symbols = ["VOO", "QQQ", "IAU", "102110.KS"]
+                for sym in seed_symbols:
+                    orders.append(Order(sym, SignalType.BUY, 0, reason="INITIAL_SEED", target_value=10_000_000.0))
+                logger.info(f"Injected initial seed orders for {seed_symbols}")
+            # --- END SEED INJECTION ---
+
             # 4.5 Separate Immediate (Intraday) vs Next Day Orders
             immediate_orders = [o for o in orders if o.execution_price is not None]
             next_day_orders = [o for o in orders if o.execution_price is None]

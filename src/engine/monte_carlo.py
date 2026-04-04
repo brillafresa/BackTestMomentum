@@ -3,11 +3,10 @@ import pandas as pd
 import numpy as np
 import random
 import logging
-import os
+import logging
 from typing import List, Dict, Optional
 from src.engine.backtester import Backtester
 from src.data.storage import StorageManager
-from src.data.loader import SymbolLoader
 
 logger = logging.getLogger(__name__)
 
