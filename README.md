@@ -104,7 +104,7 @@ The strategy implements:
 2.  **Liquidation**: Value-based selling rules (FIFO). Forces max **10 stocks per day** into liquidation if cash (incl. projected sales) is insufficient.
 3.  **Risk Management (Intraday)**:
     *   **Hard Stop**: Triggered if Intraday Low $\le$ -7% (Immediate Market Sell).
-    *   **Trailing Stop**: Defines High based on **Prior Day Close**.
-        *   Activation: Prior Day Close $\ge$ +7%.
-        *   Trigger: Intraday Low $\le$ Highest Prior Close -7%.
+    *   **Trailing Stop**: Defines High based on **Prior Day's 5-Day MA**.
+        *   Activation: Prior Day's 5-Day MA $\ge$ +7%.
+        *   Trigger: Intraday Low $\le$ Highest 5-Day MA -7%.
         *   Action: 50% Intraday Market Sell (FIFO).

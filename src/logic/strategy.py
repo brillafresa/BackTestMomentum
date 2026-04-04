@@ -20,7 +20,7 @@ class Position:
     shares: int = 0
     avg_price: float = 0.0
     total_invested: float = 0.0 # KRW
-    highest_close: float = 0.0  # For trailing stop
+    highest_5d_ma: float = 0.0  # For trailing stop
     status: PositionStatus = PositionStatus.ACCUMULATING
     
     # FIFO Tracking
@@ -101,10 +101,10 @@ class StrategyEngine:
                 continue 
             
             # 2. Trailing Stop
-            is_active = (p.highest_close >= p.avg_price * 1.07)
+            is_active = (p.highest_5d_ma >= p.avg_price * 1.07)
             
-            if is_active and p.highest_close > 0:
-                trail_stop_price = p.highest_close * 0.93
+            if is_active and p.highest_5d_ma > 0:
+                trail_stop_price = p.highest_5d_ma * 0.93
                 if day_low <= trail_stop_price:
                      exec_price = day_open if day_open < trail_stop_price else trail_stop_price
                      qty_to_sell = int(p.shares * 0.5)
@@ -112,8 +112,9 @@ class StrategyEngine:
                          orders.append(Order(p.ticker, SignalType.SELL, qty_to_sell, reason="TRAILING_STOP_HALF_m", execution_price=exec_price))
             
             if p.ticker not in positions_to_close_intraday:
-                if day_close > p.highest_close:
-                    p.highest_close = day_close
+                current_5d_ma = df['Close'].iloc[-5:].mean() if len(df) >= 5 else day_close
+                if current_5d_ma > p.highest_5d_ma:
+                    p.highest_5d_ma = current_5d_ma
         
         buy_capital_needed = 0.0
         potential_buys = []

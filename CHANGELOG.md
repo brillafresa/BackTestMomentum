@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.8.6] - 2026-04-04
+
+### Changed
+- **Strategy**: Modified Trailing Stop logic to use the Prior Day's 5-day Simple Moving Average (SMA) instead of Prior Day's Close to define the high watermark. This prevents premature stops from temporary price overshoots. (`strategy.py`, `backtester.py`)
+
 ## [v1.8.5] - 2026-03-28
 
 ### Added

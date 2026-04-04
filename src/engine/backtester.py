@@ -272,14 +272,14 @@ class Backtester:
                     if "TRAILING_STOP_HALF" in order.reason:
                         # User Request: DO NOT RESET AVG PRICE. 
                         # We already updated avg_price via FIFO above.
-                        # However, we DO reset highest_close to current price 
+                        # However, we DO reset highest_5d_ma to current price 
                         # to essentially "reset" the trailing stop base 
                         # (otherwise it might trigger again immediately if price < old_highest * 0.9).
-                        # Or should we keep highest_close?
+                        # Or should we keep highest_5d_ma?
                         # Standard Trailing Stop: If hit, usually closes FULL.
                         # Partial Trailing Stop: Often resets the "Trailing" watermark for the remainder.
                         # Let's reset the watermark to current price.
-                        p.highest_close = price 
+                        p.highest_5d_ma = price 
                         logger.info(f"Executed Trailing Stop Half for {order.ticker}. Remainder Avg: {p.avg_price:.2f}, High Watermark Reset to: {price}")
 
     def record_state(self, date, data_map):
