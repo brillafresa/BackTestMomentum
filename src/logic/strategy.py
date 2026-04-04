@@ -145,16 +145,30 @@ class StrategyEngine:
         remaining_spots = self.max_positions - accumulating_count
         new_buys = []
         
-        if remaining_spots > 0 and len(universe_fms) > 0:
+        if len(universe_fms) > 0:
             top_50 = universe_fms.head(50).index.tolist()
             for cand in top_50:
+                if remaining_spots <= 0:
+                    break
                 if cand not in positions:
                     new_buys.append(cand)
                     tv = self._get_target_value(cand, universe_fms, fms_ranks)
                     buy_capital_needed += tv
                     remaining_spots -= 1
-                    if remaining_spots == 0:
-                        break
+                else:
+                    p = positions[cand]
+                    if p.status == PositionStatus.LIQUIDATING and cand not in positions_to_close_intraday:
+                        df = data_map.get(cand)
+                        if df is not None:
+                            curr_close = df['Close'].iloc[-1]
+                            ema50 = self.calculate_ema(df['Close'], 50)
+                            if np.isnan(ema50) or curr_close >= ema50:
+                                p.status = PositionStatus.ACCUMULATING
+                                p.liquidation_days_passed = 0
+                                potential_buys.append(cand)
+                                tv = self._get_target_value(cand, universe_fms, fms_ranks)
+                                buy_capital_needed += tv
+                                remaining_spots -= 1
 
         # Liquidity check: force lowest-FMS holdings into LIQUIDATING (up to 10 per day if still short)
         current_projected_cash = cash_balance

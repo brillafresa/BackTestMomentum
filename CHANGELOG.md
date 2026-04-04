@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.10.1] - 2026-04-04
+
+### Fixed
+- **Dashboard**: Fixed a calculation logic bug where the Return curve baseline (Base 100) anchored against the 1st Day snapshotted asset value, artificially skewing the reported ROI due to immediate cash deductions for next-day Execution Orders. The UI now anchors explicitly to `initial_capital` registered in metadata.
+- **Engine**: Implemented explicitly defined 'Liquidation Rescue' rule logic. Stocks that are actively distributing ('Liquidating') are successfully rescued and restored to 'Accumulating' status instantly if they re-enter the Top 50 Momentum FMS universe and break back above EMA50, halting further liquidation commands and adding them back into the day's accumulation queue.
+
 ## [v1.10.0] - 2026-04-04
 
 ### Added
