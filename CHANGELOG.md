@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.11.0] - 2026-04-05
+
+### Changed
+- **Strategy (Accumulation)**: Replaced the "force 1 share" minimum buy rule with a maximum price cap constraint. If the target stock's price exceeds its daily budget allocation by more than 90,000 KRW, the initial buy or further accumulation is skipped for the day while maintaining its `ACCUMULATING` status instead of forcing a market buy.
+- **Strategy (Liquidation)**: Overhauled the liquidity forced liquidation priority. Instead of selecting the lowest FMS stocks first, cash shortages now trigger a 2-step liquidation: 
+    1) Transition stocks breaking below the `(EMA50 + EMA20) / 2` midpoint. 
+    2) If still short on cash (up to 10 limit), transition the lowest 1-month return stocks unconditionally without exceptions for FMS=-999 penalties.
+
 ## [v1.10.1] - 2026-04-04
 
 ### Fixed

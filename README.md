@@ -1,6 +1,6 @@
 # Event-Driven Momentum Backtesting System
 
-![Version](https://img.shields.io/badge/version-v1.10.1-blue)
+![Version](https://img.shields.io/badge/version-v1.11.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-green)
 
 A sophisticated backtesting system simulating a "Daily Installment Buying & Selling" strategy using Monte Carlo methods.
@@ -100,8 +100,8 @@ This system backtests a momentum “daily installment” style strategy. **Highl
 
 ## Strategy Logic
 The strategy implements:
-1.  **Accumulation**: Daily installment buying of top FMS stocks. (Min 1 share forced if price > budget).
-2.  **Liquidation**: Value-based selling rules (FIFO). Forces max **10 stocks per day** into liquidation if cash (incl. projected sales) is insufficient.
+1.  **Accumulation**: Daily installment buying of top FMS stocks. (Price capped at Budget + 90,000 KRW; skipped if exceeded to preserve cash).
+2.  **Liquidation**: Value-based selling rules (FIFO). Forces max **10 stocks per day** into liquidation if cash is insufficient, prioritizing stocks below the `(EMA50 + EMA20)/2` midpoint, followed by the lowest 1-month return laggards.
 3.  **Risk Management (Intraday)**:
     *   **Hard Stop**: Triggered if Intraday Low $\le$ -7% (Immediate Market Sell).
     *   **Trailing Stop**: Defines High based on **Prior Day's 5-Day MA**.

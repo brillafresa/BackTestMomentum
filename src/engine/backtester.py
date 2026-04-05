@@ -188,10 +188,18 @@ class Backtester:
             if order.target_value is not None:
                 qty = int(order.target_value / price)
                 if qty == 0 and order.signal_type == SignalType.BUY:
-                    qty = 1 # Force 1 share minimum for buys
+                    # Target value represents the budget tier (100k, 200k, 300k, etc.)
+                    max_buy_price = order.target_value + 90_000.0
+                    if price <= max_buy_price:
+                        qty = 1
+                    else:
+                        qty = 0 # Exceeds budget cap + 90k, do not force 1 share
                 elif qty == 0 and order.signal_type == SignalType.SELL:
                     continue # Ignore sells that evaluate to 0 shares due to small amounts
                 order.quantity = qty
+
+            if order.quantity == 0:
+                continue
 
             cost = order.quantity * price
             
