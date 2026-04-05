@@ -191,90 +191,105 @@ class StrategyEngine:
                      
                  current_projected_cash += proceeds
 
-        if current_projected_cash < buy_capital_needed and len(potential_buys) > 0:
-             cand_info = []
-             for ticker in potential_buys:
-                 df = data_map.get(ticker)
-                 if df is None or len(df) == 0:
-                     continue
-                 close = df['Close'].iloc[-1]
-                 ema50 = self.calculate_ema(df['Close'], 50)
-                 ema20 = self.calculate_ema(df['Close'], 20)
-                 
-                 if len(df) >= 21:
-                     r1m = (close / df['Close'].iloc[-21]) - 1.0
-                 else:
-                     r1m = (close / df['Close'].iloc[0]) - 1.0
-                     
-                 fms_val = -999.0
-                 if ticker in universe_fms.index:
-                     fms_val = universe_fms.loc[ticker, 'FMS']
-                     
-                 cand_info.append({
-                     'ticker': ticker,
-                     'price': close,
-                     'ema50': ema50,
-                     'ema20': ema20,
-                     'r1m': r1m,
-                     'fms': fms_val
-                 })
-                 
-             liquidated_count = 0
-             
-             # Group 1: Midpoint Breach
-             group1_cands = []
-             for c in cand_info:
-                 if np.isnan(c['ema50']) or np.isnan(c['ema20']):
-                     continue
-                 midpoint = (c['ema50'] + c['ema20']) / 2.0
-                 if c['fms'] <= -999.0 and c['price'] > midpoint:
-                     continue
-                 if c['price'] < midpoint:
-                     group1_cands.append(c)
-             
-             group1_cands.sort(key=lambda x: x['r1m'])
-             
-             for c in group1_cands:
-                 if current_projected_cash >= buy_capital_needed or liquidated_count >= 10:
-                     break
-                 
-                 tick = c['ticker']
-                 p = positions[tick]
-                 p.status = PositionStatus.LIQUIDATING
-                 p.liquidation_start_total_val = p.shares * c['price']
-                 p.liquidation_start_shares = p.shares
-                 p.liquidation_days_passed = 0
-                 
-                 if tick in potential_buys:
-                     potential_buys.remove(tick)
-                     
-                 curr_val = p.shares * c['price']
-                 proceeds = curr_val if curr_val < 200000 else 200000.0 if curr_val <= 1000000 else curr_val / 20.0
-                 current_projected_cash += proceeds
-                 liquidated_count += 1
-                 cand_info.remove(c)
-                 
-             # Group 2: Worst 1-month returns
-             if current_projected_cash < buy_capital_needed and liquidated_count < 10:
-                 cand_info.sort(key=lambda x: x['r1m'])
-                 for c in cand_info:
-                     if current_projected_cash >= buy_capital_needed or liquidated_count >= 10:
-                         break
-                         
-                     tick = c['ticker']
-                     p = positions[tick]
-                     p.status = PositionStatus.LIQUIDATING
-                     p.liquidation_start_total_val = p.shares * c['price']
-                     p.liquidation_start_shares = p.shares
-                     p.liquidation_days_passed = 0
-                     
-                     if tick in potential_buys:
-                         potential_buys.remove(tick)
-                         
-                     curr_val = p.shares * c['price']
-                     proceeds = curr_val if curr_val < 200000 else 200000.0 if curr_val <= 1000000 else curr_val / 20.0
-                     current_projected_cash += proceeds
-                     liquidated_count += 1
+        is_short_cash = current_projected_cash < buy_capital_needed
+        is_full = accumulating_count >= self.max_positions
+        
+        if (is_short_cash or is_full) and len(potential_buys) > 0:
+            cand_info = []
+            for ticker in potential_buys:
+                df = data_map.get(ticker)
+                if df is None or len(df) == 0:
+                    continue
+                close = df['Close'].iloc[-1]
+                ema50 = self.calculate_ema(df['Close'], 50)
+                ema20 = self.calculate_ema(df['Close'], 20)
+                
+                if len(df) >= 21:
+                    r1m = (close / df['Close'].iloc[-21]) - 1.0
+                else:
+                    r1m = (close / df['Close'].iloc[0]) - 1.0
+                    
+                fms_val = -999.0
+                if ticker in universe_fms.index:
+                    fms_val = universe_fms.loc[ticker, 'FMS']
+                    
+                cand_info.append({
+                    'ticker': ticker,
+                    'price': close,
+                    'ema50': ema50,
+                    'ema20': ema20,
+                    'r1m': r1m,
+                    'fms': fms_val
+                })
+                
+            liquidated_count = 0
+            
+            # Group 1: Midpoint Breach
+            group1_cands = []
+            for c in cand_info:
+                if np.isnan(c['ema50']) or np.isnan(c['ema20']):
+                    continue
+                midpoint = (c['ema50'] + c['ema20']) / 2.0
+                if c['fms'] <= -999.0 and c['price'] > midpoint:
+                    continue
+                if c['price'] < midpoint:
+                    group1_cands.append(c)
+            
+            group1_cands.sort(key=lambda x: x['r1m'])
+            
+            for c in group1_cands:
+                is_short_cash = current_projected_cash < buy_capital_needed
+                is_full = accumulating_count >= self.max_positions
+                if not is_short_cash and not is_full:
+                    break
+                if liquidated_count >= 10:
+                    break
+                
+                tick = c['ticker']
+                p = positions[tick]
+                p.status = PositionStatus.LIQUIDATING
+                accumulating_count -= 1
+                p.liquidation_start_total_val = p.shares * c['price']
+                p.liquidation_start_shares = p.shares
+                p.liquidation_days_passed = 0
+                
+                if tick in potential_buys:
+                    potential_buys.remove(tick)
+                    
+                curr_val = p.shares * c['price']
+                proceeds = curr_val if curr_val < 200000 else 200000.0 if curr_val <= 1000000 else curr_val / 20.0
+                current_projected_cash += proceeds
+                liquidated_count += 1
+                cand_info.remove(c)
+                
+            # Group 2: Worst 1-month returns
+            is_short_cash = current_projected_cash < buy_capital_needed
+            is_full = accumulating_count >= self.max_positions
+            if (is_short_cash or is_full) and liquidated_count < 10:
+                cand_info.sort(key=lambda x: x['r1m'])
+                for c in cand_info:
+                    is_short_cash = current_projected_cash < buy_capital_needed
+                    is_full = accumulating_count >= self.max_positions
+                    if not is_short_cash and not is_full:
+                        break
+                    if liquidated_count >= 10:
+                        break
+                        
+                    tick = c['ticker']
+                    p = positions[tick]
+                    p.status = PositionStatus.LIQUIDATING
+                    accumulating_count -= 1
+                    p.liquidation_start_total_val = p.shares * c['price']
+                    p.liquidation_start_shares = p.shares
+                    p.liquidation_days_passed = 0
+                    
+                    if tick in potential_buys:
+                        potential_buys.remove(tick)
+                        
+                    curr_val = p.shares * c['price']
+                    proceeds = curr_val if curr_val < 200000 else 200000.0 if curr_val <= 1000000 else curr_val / 20.0
+                    current_projected_cash += proceeds
+                    liquidated_count += 1
 
         # Generate Final Orders
         # Generate SELL Orders FIRST (To ensure cash is freed up before buys)

@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.11.1] - 2026-04-05
+
+### Changed
+- **Config**: Increased the default `initial_capital` baseline configuration from 100,000,000 KRW to 300,000,000 KRW across the backtester, Monte Carlo engine parameters, and the UI anchor.
+- **Strategy (Liquidation)**: Enhanced the forced liquidation rule to actively trigger when the `ACCUMULATING` portfolio reaches its structural limit (100 positions limit). It proactively transitions lagging stocks to `LIQUIDATING` to free up slots for stronger momentum candidates, even if cash is otherwise sufficient.
+
 ## [v1.11.0] - 2026-04-05
 
 ### Changed
