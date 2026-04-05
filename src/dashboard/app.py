@@ -149,7 +149,7 @@ equity = current_state.get("equity", 0)
 cash = current_state.get("cash", 0)
 pos_count = current_state.get("positions", 0)
 
-initial_equity = metadata.get("initial_capital", 100000000)
+initial_equity = metadata.get("initial_capital", 300000000)
 total_return = (equity - initial_equity) / initial_equity * 100
 
 m1, m2, m3, m4 = st.columns(4)
@@ -174,7 +174,7 @@ if start_date_str and end_date_str:
 with c1:
     # Prepare Data for Return Curve
     # Calculate Strategy Return
-    initial_equity = metadata.get("initial_capital", 100000000)
+    initial_equity = metadata.get("initial_capital", 300000000)
     df_hist['strategy_return'] = (df_hist['equity'] / initial_equity) - 1.0
     
     # Calculate Benchmark (VOO) Return if available

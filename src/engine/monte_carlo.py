@@ -58,7 +58,7 @@ class MonteCarloRunner:
             
             logger.info(f"--- Simulation {i+1}/{n_simulations} : {start_date.date()} to {end_date.date()} ---")
             
-            bt = Backtester(start_date, end_date, initial_capital=100_000_000, 
+            bt = Backtester(start_date, end_date, initial_capital=300_000_000, 
                           storage=self.storage, 
                           benchmark_data=self.voo_data,
                           simulation_id=simulation_id,

@@ -18,7 +18,7 @@ class Backtester:
     def __init__(self, 
                  start_date: pd.Timestamp, 
                  end_date: pd.Timestamp, 
-                 initial_capital: float = 100_000_000,
+                 initial_capital: float = 300_000_000,
                  storage: StorageManager = None,
                  benchmark_data: pd.DataFrame = None,
                  simulation_id: str = "default",
