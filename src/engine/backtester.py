@@ -295,8 +295,10 @@ class Backtester:
                         # Standard Trailing Stop: If hit, usually closes FULL.
                         # Partial Trailing Stop: Often resets the "Trailing" watermark for the remainder.
                         # Let's reset the watermark to current price.
-                        p.highest_5d_ma = price 
-                        logger.info(f"Executed Trailing Stop Half for {order.ticker}. Remainder Avg: {p.avg_price:.2f}, High Watermark Reset to: {price}")
+                        new_watermark = getattr(order, 'reference_5d_ma', price)
+                        if new_watermark is None: new_watermark = price
+                        p.highest_5d_ma = new_watermark
+                        logger.info(f"Executed Trailing Stop Half for {order.ticker}. Remainder Avg: {p.avg_price:.2f}, High Watermark Reset to: {p.highest_5d_ma:.2f}")
 
     def record_state(self, date, data_map):
         equity = self.cash

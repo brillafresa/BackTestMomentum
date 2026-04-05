@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.11.2] - 2026-04-05
+
+### Fixed
+- **Strategy (Risk Management)**: Corrected the High Watermark reset logic after a Trailing Stop (50% Market Sell) execution. The logic now accurately calculates and attaches the most recent 5-day SMA (`reference_5d_ma`) to the execution order instead of falling back to the execution price. After partial liquidation, the new surviving position properly compares this newly reset 5-day SMA against its new FIFO-based average price to determine if the trailing stop lock should remain active or deactivate.
+
 ## [v1.11.1] - 2026-04-05
 
 ### Changed

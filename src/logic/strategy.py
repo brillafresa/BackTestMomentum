@@ -44,6 +44,7 @@ class Order:
     reason: str = ""
     execution_price: Optional[float] = None
     target_value: Optional[float] = None # For dynamic value-based execution (KRW)
+    reference_5d_ma: Optional[float] = None # For resetting trailing stop limit
 
 class StrategyEngine:
     def __init__(self, max_positions: int = 100):
@@ -100,6 +101,8 @@ class StrategyEngine:
                 positions_to_close_intraday.append(p.ticker)
                 continue 
             
+            current_5d_ma = df['Close'].iloc[-5:].mean() if len(df) >= 5 else day_close
+            
             # 2. Trailing Stop
             is_active = (p.highest_5d_ma >= p.avg_price * 1.07)
             
@@ -109,10 +112,9 @@ class StrategyEngine:
                      exec_price = day_open if day_open < trail_stop_price else trail_stop_price
                      qty_to_sell = int(p.shares * 0.5)
                      if qty_to_sell > 0:
-                         orders.append(Order(p.ticker, SignalType.SELL, qty_to_sell, reason="TRAILING_STOP_HALF_m", execution_price=exec_price))
+                         orders.append(Order(p.ticker, SignalType.SELL, qty_to_sell, reason="TRAILING_STOP_HALF_m", execution_price=exec_price, reference_5d_ma=current_5d_ma))
             
             if p.ticker not in positions_to_close_intraday:
-                current_5d_ma = df['Close'].iloc[-5:].mean() if len(df) >= 5 else day_close
                 if current_5d_ma > p.highest_5d_ma:
                     p.highest_5d_ma = current_5d_ma
         
