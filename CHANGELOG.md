@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.12.0] - 2026-08-09
+
+### Changed
+- **FMS**: Replaced legacy relative Z / R6M scorer with Momentum **v5.0.0 `alive_pullback`** absolute nonlinear formula (`src/logic/fms_features.py`, `src/logic/fms_indicators.py`, `FMSCalculator` in `analysis.py`). Watchlist/`ACCUMULATING` reference Z no longer affects scores.
+- **FMS panel wiring**: Use `harmonize_calendar` (not intersection `dropna`); FX `ffill` only (no `bfill`); tradeability aligned with Momentum OHLC dropna / `prev_close` divide.
+- **Universe**: Perf Quarter/Half strict `>`; SMA/Price `>=` like Momentum local; leverage `*X` name-gated (no FLEX/IMAX false positive).
+- **Hong Kong**: `universe/hongkong_universe.csv` in master list; `.HK` screen bypass; `HKDKRW` FX path; region `HKG`.
+- **Native as-of**: FMS panels via `harmonize_calendar` (column `last_valid` clip); harness `tests/test_hk_and_native_asof.py`.
+- **Docs**: `.cursorrules`, `STRATEGY_DESCRIPTION.md` updated for v5 FMS, HK, and calendar parity.
+
+### Added
+- Harness: `tests/test_fms_alive_pullback.py` (frozen params, synthetic golden, fixture-panel parity, reference-invariance).
+- Harness: `tests/test_trailing_stop_hwm.py` (v1.11.2 5d-SMA watermark attach / reset contract).
+- Harness: `tests/test_momentum_parity_audit.py` (leverage/SMA/FX/calendar traps).
+- Harness: universe Perf Half `== 0` rejection case.
+
 ## [v1.11.2] - 2026-04-05
 
 ### Fixed

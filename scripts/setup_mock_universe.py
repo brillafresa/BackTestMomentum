@@ -26,7 +26,7 @@ UNIVERSE_DIR = FIXTURES / "universe"
 OHLCV_DIR = FIXTURES / "ohlcv"
 FX_DIR = FIXTURES / "fx"
 
-# Deterministic mock universe (US + KR), analogous to universe/*.csv
+# Deterministic mock universe (US + KR + HK), analogous to universe/*.csv
 MOCK_US: List[Tuple[str, float, float]] = [
     # ticker, start_price, daily_drift
     ("MOCKA", 50.0, 0.0012),
@@ -40,6 +40,10 @@ MOCK_KR: List[Tuple[str, float, float]] = [
     ("005930.KS", 70_000.0, 0.0006),
     ("035420.KQ", 180_000.0, 0.0010),
     ("102110.KS", 45_000.0, 0.0004),  # Backtester seed ETF
+]
+MOCK_HK: List[Tuple[str, float, float]] = [
+    ("0700.HK", 300.0, 0.0007),  # Tencent-like
+    ("0005.HK", 50.0, 0.0003),
 ]
 
 # Seed ETFs injected by Backtester on day 0 (must exist in mock OHLCV)
@@ -93,8 +97,10 @@ def write_universe_csvs() -> None:
     us_syms = [t for t, _, _ in MOCK_US] + [t for t, _, _ in MOCK_SEEDS]
     us = pd.DataFrame({"Symbol": us_syms})
     kr = pd.DataFrame({"Symbol": [t for t, _, _ in MOCK_KR]})
+    hk = pd.DataFrame({"Symbol": [t for t, _, _ in MOCK_HK]})
     us.to_csv(UNIVERSE_DIR / "screened_universe.csv", index=False)
     kr.to_csv(UNIVERSE_DIR / "korean_universe.csv", index=False)
+    hk.to_csv(UNIVERSE_DIR / "hongkong_universe.csv", index=False)
 
 
 def write_ohlcv() -> Dict[str, Path]:
@@ -102,9 +108,15 @@ def write_ohlcv() -> Dict[str, Path]:
     dates = _business_days(N_DAYS)
     rng = np.random.default_rng(SEED)
     written: Dict[str, Path] = {}
+    # Keep US/KR/SEED on the original RNG stream so fixture goldens stay stable.
     for ticker, start, drift in MOCK_US + MOCK_KR + MOCK_SEEDS:
         df = synthesize_ohlcv(start, drift, dates, rng)
-        # StorageManager sanitizes ^ and =; keep names simple for mocks.
+        path = OHLCV_DIR / f"{ticker}.parquet"
+        df.to_parquet(path, compression="snappy")
+        written[ticker] = path
+    rng_hk = np.random.default_rng(SEED + 7)
+    for ticker, start, drift in MOCK_HK:
+        df = synthesize_ohlcv(start, drift, dates, rng_hk)
         path = OHLCV_DIR / f"{ticker}.parquet"
         df.to_parquet(path, compression="snappy")
         written[ticker] = path
@@ -122,6 +134,13 @@ def write_fx(dates: pd.DatetimeIndex) -> None:
     )
     pd.Series(jpykrw, index=dates, name="JPYKRW").to_frame().to_parquet(
         FX_DIR / "jpykrw.parquet"
+    )
+    # Separate stream so USDKRW/JPYKRW fixtures match pre-HK goldens.
+    rng_hk = np.random.default_rng(SEED + 11)
+    hkdusd = 7.80 + np.cumsum(rng_hk.normal(0.0, 0.002, size=len(dates)))
+    hkdkrw = usdkrw / hkdusd
+    pd.Series(hkdkrw, index=dates, name="HKDKRW").to_frame().to_parquet(
+        FX_DIR / "hkdkrw.parquet"
     )
 
 

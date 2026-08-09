@@ -36,7 +36,7 @@ def main() -> int:
     storage = mock_storage()
     master = mock_master_list()
     start, end = harness_date_window()
-    usdkrw, jpykrw = mock_fx()
+    usdkrw, jpykrw, hkdkrw = mock_fx()
 
     logger.info("Fixtures OK | tickers=%d | window=%s -> %s", len(master), start.date(), end.date())
 
@@ -55,14 +55,21 @@ def main() -> int:
             data_map[t] = df[df.index <= end]
 
     fms_df = FMSCalculator.calculate_fms(
-        data_map, fx_usdkrw=usdkrw, fx_jpykrw=jpykrw, reference_tickers=set()
+        data_map,
+        fx_usdkrw=usdkrw,
+        fx_jpykrw=jpykrw,
+        fx_hkdkrw=hkdkrw,
+        reference_tickers=set(),
     )
     logger.info("FMS rows: %d", 0 if fms_df is None else len(fms_df))
 
     # --- Engine mini-run (FX patched) ---
     from src.engine.backtester import Backtester
 
-    with patch("src.engine.backtester.load_fx_for_fms", return_value=(usdkrw, jpykrw)):
+    with patch(
+        "src.engine.backtester.load_fx_for_fms",
+        return_value=(usdkrw, jpykrw, hkdkrw),
+    ):
         bt = Backtester(
             start_date=start,
             end_date=end,

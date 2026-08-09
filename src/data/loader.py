@@ -25,17 +25,12 @@ class SymbolLoader:
 
     def get_master_list(self) -> List[str]:
         """
-        Master ticker pool: ``universe/screened_universe.csv`` (US, e.g. from NASDAQ Trader
-        via ``python -m src.data.us_listed_universe``) plus ``universe/korean_universe.csv``.
-        Daily tradable sets are computed in ``UniverseSimulator``, not by these CSVs alone.
+        Master ticker pool: US ``screened_universe.csv`` + ``korean_universe.csv``
+        + ``hongkong_universe.csv`` (Momentum FREE merge order analogue).
+        Daily tradable sets are computed in ``UniverseSimulator``.
         """
-        # Union of all sources
         symbols = set()
-        
-        # Add sources as requested
         symbols.update(self.load_csv_symbols("universe/screened_universe.csv"))
         symbols.update(self.load_csv_symbols("universe/korean_universe.csv"))
-        # Note: watchlist_free.csv is excluded.
-
-        
+        symbols.update(self.load_csv_symbols("universe/hongkong_universe.csv"))
         return sorted(list(symbols))

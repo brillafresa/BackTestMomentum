@@ -21,10 +21,15 @@ def prepare_data(master_list, storage, sample_size=None):
     seed_symbols = ["VOO", "QQQ", "IAU", "102110.KS"]
     
     if sample_size:
-        # Mix 30 US and 20 Korean symbols to ensure cross-market testing
-        us_subset = [s for s in master_list if not (s.endswith('.KS') or s.endswith('.KQ'))][:30]
-        kr_subset = [s for s in master_list if s.endswith('.KS') or s.endswith('.KQ')][:20]
-        subset = us_subset + kr_subset
+        # Mix 30 US, 15 Korean, 10 Hong Kong symbols for cross-market testing
+        us_subset = [
+            s
+            for s in master_list
+            if not (s.endswith(".KS") or s.endswith(".KQ") or s.endswith(".HK") or s.endswith(".T"))
+        ][:30]
+        kr_subset = [s for s in master_list if s.endswith(".KS") or s.endswith(".KQ")][:15]
+        hk_subset = [s for s in master_list if s.endswith(".HK")][:10]
+        subset = us_subset + kr_subset + hk_subset
         if not subset:
             subset = master_list[:sample_size]
         subset = list(set(subset + seed_symbols))

@@ -27,7 +27,9 @@ FX_DIR = FIXTURES / "fx"
 def ensure_fixtures() -> None:
     """Generate fixtures if missing (no network)."""
     marker = FIXTURES / ".generated"
-    if marker.exists() and OHLCV_DIR.exists():
+    hk_csv = UNIVERSE_DIR / "hongkong_universe.csv"
+    hk_fx = FX_DIR / "hkdkrw.parquet"
+    if marker.exists() and OHLCV_DIR.exists() and hk_csv.exists() and hk_fx.exists():
         return
     from scripts.setup_mock_universe import generate
 
@@ -42,23 +44,32 @@ def mock_storage() -> StorageManager:
 def mock_master_list() -> List[str]:
     ensure_fixtures()
     symbols: List[str] = []
-    for name in ("screened_universe.csv", "korean_universe.csv"):
+    for name in (
+        "screened_universe.csv",
+        "korean_universe.csv",
+        "hongkong_universe.csv",
+    ):
         path = UNIVERSE_DIR / name
+        if not path.exists():
+            continue
         df = pd.read_csv(path)
         symbols.extend(df["Symbol"].astype(str).tolist())
     return sorted(set(symbols))
 
 
-def mock_fx() -> Tuple[Optional[pd.Series], Optional[pd.Series]]:
-    """Load fixture FX; never calls DataFetcher."""
+def mock_fx() -> Tuple[Optional[pd.Series], Optional[pd.Series], Optional[pd.Series]]:
+    """Load fixture FX (USDKRW, JPYKRW, HKDKRW); never calls DataFetcher."""
     ensure_fixtures()
     usd = pd.read_parquet(FX_DIR / "usdkrw.parquet")
     jpy = pd.read_parquet(FX_DIR / "jpykrw.parquet")
+    hkd = pd.read_parquet(FX_DIR / "hkdkrw.parquet")
     usdkrw = usd.iloc[:, 0].astype(float)
     jpykrw = jpy.iloc[:, 0].astype(float)
+    hkdkrw = hkd.iloc[:, 0].astype(float)
     usdkrw.index = pd.to_datetime(usdkrw.index)
     jpykrw.index = pd.to_datetime(jpykrw.index)
-    return usdkrw, jpykrw
+    hkdkrw.index = pd.to_datetime(hkdkrw.index)
+    return usdkrw, jpykrw, hkdkrw
 
 
 def harness_date_window() -> Tuple[pd.Timestamp, pd.Timestamp]:

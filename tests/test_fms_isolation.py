@@ -23,11 +23,12 @@ def universe_map():
 
 
 def test_fms_returns_dataframe(universe_map):
-    usdkrw, jpykrw = mock_fx()
+    usdkrw, jpykrw, hkdkrw = mock_fx()
     fms_df = FMSCalculator.calculate_fms(
         universe_map,
         fx_usdkrw=usdkrw,
         fx_jpykrw=jpykrw,
+        fx_hkdkrw=hkdkrw,
         reference_tickers=set(),
     )
     assert fms_df is not None

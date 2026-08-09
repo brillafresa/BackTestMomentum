@@ -78,7 +78,7 @@ class Backtester:
     def run(self):
         # Generate business days
         dates = pd.date_range(start=self.start_date, end=self.end_date, freq='B')
-        fx_usdkrw, fx_jpykrw = load_fx_for_fms()
+        fx_usdkrw, fx_jpykrw, fx_hkdkrw = load_fx_for_fms()
 
         for i, date in enumerate(dates):
             if i == len(dates) - 1:
@@ -103,17 +103,12 @@ class Backtester:
                      if not df_slice.empty:
                         data_map[t] = df_slice
             
-            # 3. FMS Calculation
-            universe_map = data_map 
-            ref_watchlist = {
-                t for t, p in self.positions.items()
-                if p.status == PositionStatus.ACCUMULATING
-            }
+            # 3. FMS Calculation (v5 absolute alive_pullback — reference unused)
             fms_df = FMSCalculator.calculate_fms(
-                universe_map,
+                data_map,
                 fx_usdkrw=fx_usdkrw,
                 fx_jpykrw=fx_jpykrw,
-                reference_tickers=ref_watchlist,
+                fx_hkdkrw=fx_hkdkrw,
             )
             
             # 4. Strategy Signal Generation
