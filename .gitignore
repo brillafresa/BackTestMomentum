@@ -13,6 +13,9 @@ venv/
 logs/*
 !logs/README.md
 
+# Harness smoke output (fixtures themselves are regenerable)
+tests/fixtures/logs/
+
 scan_results/
 
 # Editor

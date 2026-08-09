@@ -1,23 +1,33 @@
 # Project Context
 This is an Event-Driven Backtesting System for a momentum strategy. It uses Python with Pandas, standard yfinance, and local Parquet caching.
 
+# Priority 0 — Harness Engineering (see `HARNESS_RULES.md`)
+- **Harness-first**: Before any feature or bugfix in `src/logic/` or `src/engine/`, write/extend and run a verification harness under `tests/` or `scripts/`.
+- **Isolation**: Business logic must be 100% verifiable with Mock fixtures (`tests/fixtures/`) — never require live data or `src/data/fetcher.py` / yfinance during harness runs.
+- **Mock setup**: `python scripts/setup_mock_universe.py` then `python scripts/run_harness_smoke.py` or `python -m pytest tests/ -q`.
+- Production dry-runs (`run_simulation.bat`) do **not** replace isolation harnesses.
+
 # Core Principles
-- **Data Integrity**: Always use `DataFetcher` with backoff. Do not hammer APIs. Check `data/` cache first via `StorageManager`.
+- **Data Integrity**: Always use `DataFetcher` with backoff. Do not hammer APIs. Check `data/` cache first via `StorageManager`. (Production / integration only — not harness.)
 - **Event-Driven**: The `Backtester` loop drives everything day-by-day. Do not look ahead.
 - **Filesystem**:
-    - Input CSVs are in `universe/`.
-    - Outputs go to `logs/`.
-    - Source code is in `src/`.
+    - Input CSVs are in `universe/` (production). Harness universes live in `tests/fixtures/universe/`.
+    - Outputs go to `logs/` (production) or `tests/fixtures/logs/` (harness smoke).
+    - Source code is in `src/`. Verification lives in `tests/` and `scripts/`.
 - **Global Focus**: The strategy allows both US/Global stocks and Korean (`.KS`, `.KQ`) tickers.
 - **Universe CSV**: `universe/screened_universe.csv` is the US **master ticker pool** (regenerate with `python -m src.data.us_listed_universe` or `build_universe.bat`). Daily eligibility is computed in `UniverseSimulator`, not by the CSV alone. FMS uses KRW-scaled prices for US/JP (`src/data/fx_loader.py`). FMS z-scores for core terms use **ACCUMULATING** positions as the reference set (excludes **LIQUIDATING**), analogous to Momentum’s watchlist `z_ref`; fallback to universe `_z` if fewer than two reference tickers.
-- **Version**: `src/metadata.py` (`APP_VERSION`). Keep README badge and CHANGELOG in sync when bumping. Human-oriented workflow notes: `DEVELOPMENT.md` (do not duplicate long rules text here vs README—this file wins for AI).
+- **Version**: `src/metadata.py` (`APP_VERSION`). Keep README badge and CHANGELOG in sync when bumping. Human-oriented workflow notes: `DEVELOPMENT.md` (do not duplicate long rules text here vs README—this file wins for AI; **`HARNESS_RULES.md` overrides when verification policy conflicts**).
 
 # Coding Standards
 - Use Python PEP8.
 - Use Type Hints (`typing.List`, `typing.Dict`, etc).
 - Use `pathlib` or `os.path` for cross-platform compatibility.
 - Ensure `requirements.txt` is up to date.
+- Keep `src/logic` and `src/engine` injectable (storage / FX) so harnesses can swap Mock providers without importing `DataFetcher`.
 
 # Commands
 - Setup: `.\setup_env.bat`
-- Run: `.\run_simulation.bat`
+- Harness fixtures: `python scripts/setup_mock_universe.py`
+- Harness smoke: `python scripts/run_harness_smoke.py`
+- Isolation tests: `python -m pytest tests/ -q`
+- Run (production): `.\run_simulation.bat`
