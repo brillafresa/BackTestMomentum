@@ -13,8 +13,6 @@ from __future__ import annotations
 import logging
 import sys
 from pathlib import Path
-from unittest.mock import patch
-
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -66,25 +64,23 @@ def main() -> int:
     # --- Engine mini-run (FX patched) ---
     from src.engine.backtester import Backtester
 
-    with patch(
-        "src.engine.backtester.load_fx_for_fms",
-        return_value=(usdkrw, jpykrw, hkdkrw),
-    ):
-        bt = Backtester(
-            start_date=start,
-            end_date=end,
-            initial_capital=300_000_000,
-            storage=storage,
-            simulation_id="harness_smoke",
-            run_id=0,
-        )
-        bt.set_master_list(master)
-        # Divert snapshot I/O away from production logs layout noise if needed
-        bt.log_dir = str(ROOT / "tests" / "fixtures" / "logs")
-        bt.snapshot_dir = str(Path(bt.log_dir) / "snapshots")
-        Path(bt.snapshot_dir).mkdir(parents=True, exist_ok=True)
-        bt.state_file = str(Path(bt.log_dir) / "simulation_state.json")
-        bt.run()
+    bt = Backtester(
+        start_date=start,
+        end_date=end,
+        initial_capital=300_000_000,
+        storage=storage,
+        simulation_id="harness_smoke",
+        run_id=0,
+        fx_usdkrw=usdkrw,
+        fx_jpykrw=jpykrw,
+        fx_hkdkrw=hkdkrw,
+    )
+    bt.set_master_list(master)
+    bt.log_dir = str(ROOT / "tests" / "fixtures" / "logs")
+    bt.snapshot_dir = str(Path(bt.log_dir) / "snapshots")
+    Path(bt.snapshot_dir).mkdir(parents=True, exist_ok=True)
+    bt.state_file = str(Path(bt.log_dir) / "simulation_state.json")
+    bt.run()
 
     logger.info(
         "Backtester smoke finished | cash=%.0f | positions=%d | history_days=%d",

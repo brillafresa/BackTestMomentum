@@ -1,4 +1,3 @@
-
 import pandas as pd
 import numpy as np
 from typing import List, Dict, Optional
@@ -8,7 +7,8 @@ import os
 
 from src.logic.universe import UniverseSimulator
 from src.logic.analysis import FMSCalculator
-from src.logic.strategy import StrategyEngine, Position, Order, SignalType, PositionStatus
+from src.logic.strategy import StrategyEngine, Position, Order, SignalType, PositionStatus, BuyLot
+from src.logic.currency import fx_rate_to_krw, has_bar_on, local_to_krw
 from src.data.storage import StorageManager
 from src.data.fx_loader import load_fx_for_fms
 
@@ -22,7 +22,12 @@ class Backtester:
                  storage: StorageManager = None,
                  benchmark_data: pd.DataFrame = None,
                  simulation_id: str = "default",
-                 run_id: int = 1):
+                 run_id: int = 1,
+                 fx_usdkrw: Optional[pd.Series] = None,
+                 fx_jpykrw: Optional[pd.Series] = None,
+                 fx_hkdkrw: Optional[pd.Series] = None,
+                 seed_symbols: Optional[List[str]] = None,
+                 seed_value: float = 10_000_000.0):
         
         self.start_date = start_date
         self.end_date = end_date
@@ -35,9 +40,20 @@ class Backtester:
         
         self.simulation_id = simulation_id
         self.run_id = run_id
+
+        self._fx_usdkrw = fx_usdkrw
+        self._fx_jpykrw = fx_jpykrw
+        self._fx_hkdkrw = fx_hkdkrw
+        self.seed_symbols = (
+            seed_symbols
+            if seed_symbols is not None
+            else ["VOO", "QQQ", "IAU", "102110.KS"]
+        )
+        self.seed_value = seed_value
         
         self.positions: Dict[str, Position] = {}
         self.history = []
+        self._pending_orders: List[Order] = []
         
         # Logic Components
         self.universe_sim = UniverseSimulator(storage)
@@ -51,10 +67,6 @@ class Backtester:
         self.snapshot_dir = os.path.join(self.log_dir, "snapshots")
         
         os.makedirs(self.log_dir, exist_ok=True)
-        # Snapshot dir creation deferred to write_snapshot for dynamic paths?
-        # Or created here? 
-        # But we want specific subfolders.
-        # Let's just ensure base exists here.
         os.makedirs(self.snapshot_dir, exist_ok=True)
         self.state_file = os.path.join(self.log_dir, "simulation_state.json")
         self.daily_events = {
@@ -75,35 +87,68 @@ class Backtester:
             "trailing_stops": []
         }
 
+    def _resolve_fx(self):
+        if self._fx_usdkrw is not None or self._fx_jpykrw is not None or self._fx_hkdkrw is not None:
+            return self._fx_usdkrw, self._fx_jpykrw, self._fx_hkdkrw
+        return load_fx_for_fms()
+
+    def _ticker_frame(self, ticker: str) -> Optional[pd.DataFrame]:
+        if self.storage is None:
+            return None
+        return self.storage.load_data(ticker)
+
+    def _try_fill_pending(self, execute_date: pd.Timestamp) -> int:
+        """
+        Attempt open fills for queued orders on ``execute_date``.
+        Orders whose market has no bar that day stay pending (holiday deferral).
+        Returns number of orders submitted to execute_orders (may still skip inside).
+        """
+        if not self._pending_orders:
+            return 0
+        ready: List[Order] = []
+        still: List[Order] = []
+        for order in self._pending_orders:
+            df = self._ticker_frame(order.ticker)
+            if has_bar_on(df, execute_date):
+                ready.append(order)
+            else:
+                still.append(order)
+        self._pending_orders = still
+        if ready:
+            self.execute_orders(ready, execute_date)
+        return len(ready)
+
     def run(self):
-        # Generate business days
+        # Generate business days (decision calendar). Per-ticker holidays defer fills only.
         dates = pd.date_range(start=self.start_date, end=self.end_date, freq='B')
-        fx_usdkrw, fx_jpykrw, fx_hkdkrw = load_fx_for_fms()
+        fx_usdkrw, fx_jpykrw, fx_hkdkrw = self._resolve_fx()
+        self._fx_usdkrw, self._fx_jpykrw, self._fx_hkdkrw = fx_usdkrw, fx_jpykrw, fx_hkdkrw
 
         for i, date in enumerate(dates):
-            if i == len(dates) - 1:
-                break 
-            
-            next_date = dates[i+1]
             logger.info(f"Processing {date.date()}...")
-            
-            # Reset daily log
             self.reset_daily_events()
+
+            # 0. Fill orders decided on prior sessions at today's open (before marking T)
+            self._try_fill_pending(date)
+
+            if i == len(dates) - 1:
+                # Last calendar day: settle opens only, then mark and stop (no new T+1 queue)
+                self.record_state(date, self._data_map_asof(date))
+                self.write_simulation_state(date)
+                if any(self.daily_events.values()):
+                    self.write_snapshot(date)
+                current_equity = self.history[-1]['equity']
+                return_pct = (current_equity - self.capital) / self.capital * 100
+                logger.info(f"[{date.date()}] Equity: {current_equity:,.0f} KRW | Return: {return_pct:.2f}%")
+                break
 
             # 1. Universe Generation
             universe = self.universe_sim.get_valid_universe(date, self.master_list)
             
-            # 2. Data Loading
-            relevant_tickers = set(universe) | set(self.positions.keys())
-            data_map = {}
-            for t in relevant_tickers:
-                df = self.storage.load_data(t)
-                if df is not None:
-                     df_slice = df[df.index <= date]
-                     if not df_slice.empty:
-                        data_map[t] = df_slice
+            # 2. Data Loading (as-of date — decisions OK on holidays)
+            data_map = self._data_map_asof(date, extra=set(universe) | set(self.positions.keys()))
             
-            # 3. FMS Calculation (v5 absolute alive_pullback — reference unused)
+            # 3. FMS Calculation
             fms_df = FMSCalculator.calculate_fms(
                 data_map,
                 fx_usdkrw=fx_usdkrw,
@@ -112,120 +157,154 @@ class Backtester:
             )
             
             # 4. Strategy Signal Generation
-            orders = self.strategy.get_orders(date, self.positions, fms_df, data_map, self.cash)
+            orders = self.strategy.get_orders(
+                date,
+                self.positions,
+                fms_df,
+                data_map,
+                self.cash,
+                fx_usdkrw=fx_usdkrw,
+                fx_jpykrw=fx_jpykrw,
+                fx_hkdkrw=fx_hkdkrw,
+            )
             
             # --- START SEED INJECTION ---
-            if i == 0:
-                seed_symbols = ["VOO", "QQQ", "IAU", "102110.KS"]
-                for sym in seed_symbols:
-                    orders.append(Order(sym, SignalType.BUY, 0, reason="INITIAL_SEED", target_value=10_000_000.0))
-                logger.info(f"Injected initial seed orders for {seed_symbols}")
+            if i == 0 and self.seed_symbols:
+                for sym in self.seed_symbols:
+                    orders.append(
+                        Order(
+                            sym,
+                            SignalType.BUY,
+                            0,
+                            reason="INITIAL_SEED",
+                            target_value=float(self.seed_value),
+                        )
+                    )
+                logger.info(f"Injected initial seed orders for {self.seed_symbols}")
             # --- END SEED INJECTION ---
 
-            # 4.5 Separate Immediate (Intraday) vs Next Day Orders
+            # 4.5 Immediate (intraday stops) vs next-open queue
             immediate_orders = [o for o in orders if o.execution_price is not None]
-            next_day_orders = [o for o in orders if o.execution_price is None]
-            
-            # Execute Intraday Orders NOW (at 'date')
-            if immediate_orders:
-                self.execute_orders(immediate_orders, date) # Executed on 'date'
+            next_open_orders = [o for o in orders if o.execution_price is None]
 
-            # 5. Execution (Next Day Open) - For next morning
-            self.execute_orders(next_day_orders, next_date) # Executed on 'next_date'
-            
-            # Detect State Changes (Accumulating -> Liquidating)
-            # StrategyEngine changes status in-place during get_orders.
-            # We can scan positions to see who is Liquidating newly? 
-            # Difficult to track "newly" unless we compare with previous state.
-            # Simplified: Use StrategyEngine logic to infer? 
-            # Or track status changes via a wrapper?
-            # For now, let's just log current Liquidating list in record_state.
-            # Or reliance on StrategyEngine is tricky.
-            # Strategy changed status. We can check p.liquidation_days_passed == 0 for new?
+            # Intraday: only tickers with a real bar today
+            imm_ready: List[Order] = []
+            for o in immediate_orders:
+                df = data_map.get(o.ticker)
+                if df is None:
+                    df = self._ticker_frame(o.ticker)
+                if has_bar_on(df, date):
+                    imm_ready.append(o)
+                else:
+                    logger.info(
+                        f"Skip intraday {o.reason} for {o.ticker} on {date.date()} (no session bar)"
+                    )
+            if imm_ready:
+                self.execute_orders(imm_ready, date)
+
+            # Queue next-open decisions (fills on a later session with a bar)
+            self._pending_orders.extend(next_open_orders)
+
             for t, p in self.positions.items():
-                if p.status == PositionStatus.LIQUIDATING and p.liquidation_days_passed == 0:
-                     if t not in self.daily_events["new_liquidating"]:
-                         self.daily_events["new_liquidating"].append(t)
+                if p.status == PositionStatus.LIQUIDATING and p.newly_liquidating:
+                    if t not in self.daily_events["new_liquidating"]:
+                        self.daily_events["new_liquidating"].append(t)
+                    p.newly_liquidating = False
 
-            # 6. Recording & JSON Stream
+            # 6. Record Day-T state BEFORE any T+1 open fills
             self.record_state(date, data_map)
             self.write_simulation_state(date)
             
-            # 7. Snapshot (If events occurred)
             if any(self.daily_events.values()):
                 self.write_snapshot(date)
             
-            # Daily Log to Console
             current_equity = self.history[-1]['equity']
             return_pct = (current_equity - self.capital) / self.capital * 100
             logger.info(f"[{date.date()}] Equity: {current_equity:,.0f} KRW | Return: {return_pct:.2f}%")
+
+    def _data_map_asof(self, date: pd.Timestamp, extra: Optional[set] = None) -> Dict[str, pd.DataFrame]:
+        tickers = set(self.positions.keys())
+        if extra:
+            tickers |= set(extra)
+        data_map: Dict[str, pd.DataFrame] = {}
+        for t in tickers:
+            df = self._ticker_frame(t)
+            if df is not None:
+                df_slice = df[df.index <= date]
+                if not df_slice.empty:
+                    data_map[t] = df_slice
+        return data_map
 
     def execute_orders(self, orders: List[Order], execute_date: pd.Timestamp):
         # Guarantee that SELL orders are executed before BUY orders to free up cash
         sorted_orders = sorted(orders, key=lambda o: 0 if o.signal_type == SignalType.SELL else 1)
         for order in sorted_orders:
-            # 1. Price Determination
             price = 0.0
+            fx = fx_rate_to_krw(
+                order.ticker,
+                execute_date,
+                self._fx_usdkrw,
+                self._fx_jpykrw,
+                self._fx_hkdkrw,
+            )
             
             if order.execution_price is not None:
                 price = order.execution_price
             else:
-                df = self.storage.load_data(order.ticker)
-                if df is None or execute_date not in df.index:
+                df = self._ticker_frame(order.ticker)
+                if df is None or not has_bar_on(df, execute_date):
                     logger.warning(f"No price for {order.ticker} on {execute_date}, skipping execution")
                     continue
-                price = df.loc[execute_date, 'Open']
+                # Exact session row (normalized match)
+                idx = pd.DatetimeIndex(df.index).normalize()
+                target = pd.Timestamp(execute_date).normalize()
+                rows = df.loc[idx == target]
+                price = float(rows.iloc[0]["Open"])
             
             if np.isnan(price) or price <= 0:
                  continue
 
-            # Handle Value-based Orders
+            price_krw = price * fx
+
+            # Handle Value-based Orders (target_value is KRW)
             if order.target_value is not None:
-                qty = int(order.target_value / price)
+                qty = int(order.target_value / price_krw) if price_krw > 0 else 0
                 if qty == 0 and order.signal_type == SignalType.BUY:
-                    # Target value represents the budget tier (100k, 200k, 300k, etc.)
-                    max_buy_price = order.target_value + 90_000.0
-                    if price <= max_buy_price:
+                    max_buy_price_krw = order.target_value + 90_000.0
+                    if price_krw <= max_buy_price_krw:
                         qty = 1
                     else:
-                        qty = 0 # Exceeds budget cap + 90k, do not force 1 share
+                        qty = 0
                 elif qty == 0 and order.signal_type == SignalType.SELL:
-                    continue # Ignore sells that evaluate to 0 shares due to small amounts
+                    continue
                 order.quantity = qty
 
             if order.quantity == 0:
                 continue
 
-            cost = order.quantity * price
+            cost_krw = order.quantity * price_krw
             
             if order.signal_type == SignalType.BUY:
-                if self.cash >= cost:
-                    self.cash -= cost
+                if self.cash >= cost_krw:
+                    self.cash -= cost_krw
                     
                     if order.ticker not in self.positions:
                         self.positions[order.ticker] = Position(order.ticker)
                     
                     p = self.positions[order.ticker]
                     
-                    # FIFO: Add new lot
-                    # Note: Import BuyLot in backtester if needed, or just use strategy.BuyLot if exported
-                    # Given strategy.py defines BuyLot, we need to ensure it's available.
-                    # Assuming Position.lots is initialized.
-                    from src.logic.strategy import BuyLot
+                    # Lots store listing-currency prices (stops compare to local OHLC)
                     p.lots.append(BuyLot(execute_date, price, order.quantity))
 
                     p.shares += order.quantity
-                    p.total_invested += cost
+                    p.total_invested += order.quantity * price
                     
-                    # Recalculate Avg Price from Lots (Weighted Avg)
-                    # Or simple cumulative: (old_total + new_cost) / new_shares
                     if p.shares > 0:
                         p.avg_price = p.total_invested / p.shares
                     
-                    # Log Event
                     self.daily_events["new_buys"].append({
                         "ticker": order.ticker,
-                        "amount": cost
+                        "amount": cost_krw
                     })
                     
                 else:
@@ -236,38 +315,30 @@ class Backtester:
                 p = self.positions[order.ticker]
                 
                 qty = min(order.quantity, p.shares)
-                proceeds = qty * price 
+                proceeds_krw = qty * price_krw
                 
-                self.cash += proceeds
+                self.cash += proceeds_krw
                 p.shares -= qty
                 
-                # FIFO Logic: Consume Lots
                 shares_to_remove = qty
                 while shares_to_remove > 0 and p.lots:
                     first_lot = p.lots[0]
                     if first_lot.shares <= shares_to_remove:
-                        # Consume entire lot
                         shares_to_remove -= first_lot.shares
                         p.lots.pop(0)
-                        # We don't track realized PnL per lot here yet, but could.
                     else:
-                        # Partial lot
                         first_lot.shares -= shares_to_remove
                         shares_to_remove = 0
                 
-                # Recalculate State from Remaining Lots
                 if p.shares > 0 and p.lots:
                     p.total_invested = sum(lot.shares * lot.price for lot in p.lots)
                     p.avg_price = p.total_invested / p.shares
                 else:
-                    # Logic safety if float precision issues or empty
                     p.total_invested = 0.0
                     p.avg_price = 0.0
                     if p.shares > 0 and not p.lots:
-                        # Should not happen if logic is correct
                         p.lots = [] 
                 
-                # Log Event
                 if "HARD_STOP" in order.reason:
                     self.daily_events["hard_stops"].append(order.ticker)
                 
@@ -281,48 +352,46 @@ class Backtester:
                      del self.positions[order.ticker]
                 else:
                     if "TRAILING_STOP_HALF" in order.reason:
-                        # User Request: DO NOT RESET AVG PRICE. 
-                        # We already updated avg_price via FIFO above.
-                        # However, we DO reset highest_5d_ma to current price 
-                        # to essentially "reset" the trailing stop base 
-                        # (otherwise it might trigger again immediately if price < old_highest * 0.9).
-                        # Or should we keep highest_5d_ma?
-                        # Standard Trailing Stop: If hit, usually closes FULL.
-                        # Partial Trailing Stop: Often resets the "Trailing" watermark for the remainder.
-                        # Let's reset the watermark to current price.
                         new_watermark = getattr(order, 'reference_5d_ma', price)
                         if new_watermark is None: new_watermark = price
                         p.highest_5d_ma = new_watermark
-                        logger.info(f"Executed Trailing Stop Half for {order.ticker}. Remainder Avg: {p.avg_price:.2f}, High Watermark Reset to: {p.highest_5d_ma:.2f}")
+                        logger.info(
+                            f"Executed Trailing Stop Half for {order.ticker}. "
+                            f"Remainder Avg: {p.avg_price:.2f}, High Watermark Reset to: {p.highest_5d_ma:.2f}"
+                        )
 
     def record_state(self, date, data_map):
         equity = self.cash
         holdings_list = []
         
         for t, p in self.positions.items():
-            curr_price = 0
-            if t in data_map:
-                curr_price = data_map[t]['Close'].iloc[-1]
+            curr_price = 0.0
+            if t in data_map and not data_map[t].empty:
+                curr_price = float(data_map[t]['Close'].iloc[-1])
             else:
-                df = self.storage.load_data(t)
+                df = self._ticker_frame(t)
                 if df is not None and not df[df.index <= date].empty:
-                    curr_price = df[df.index <= date]['Close'].iloc[-1]
+                    curr_price = float(df[df.index <= date]['Close'].iloc[-1])
             
             if curr_price <= 0 and p.shares > 0:
                 curr_price = p.avg_price
-                
-            equity += p.shares * curr_price
+
+            fx = fx_rate_to_krw(
+                t, date, self._fx_usdkrw, self._fx_jpykrw, self._fx_hkdkrw
+            )
+            invested_krw = p.shares * curr_price * fx
+            equity += invested_krw
             
             holdings_list.append({
                 "ticker": t,
                 "shares": p.shares,
                 "avg_price": p.avg_price,
                 "current_price": curr_price,
+                "fx_to_krw": fx,
                 "status": p.status.name,
-                "invested": p.shares * curr_price
+                "invested": invested_krw
             })
             
-        # Sort holdings by invested amount desc
         holdings_list.sort(key=lambda x: x['invested'], reverse=True)
 
         self.history.append({
@@ -334,25 +403,17 @@ class Backtester:
             'events': self.daily_events.copy()
         })
         
-        # Add Benchmark Price
         if self.benchmark_data is not None and not self.benchmark_data.empty:
-            # Find price at or before date
             try:
-                # Use asof or simple loc if guaranteed index
-                # Assuming benchmark_data index is datetime
-                # Use searchsorted/get_indexer for safety or reindex prior
-                # Simple approach: loc with nearest logic (method='ffill') doesn't work on single loc
-                # Use asof logic manually:
                 idx = self.benchmark_data.index.get_indexer([date], method='ffill')[0]
                 if idx != -1:
-                    voo_price = self.benchmark_data.iloc[idx]['Close'] # Assuming Close exists
+                    voo_price = self.benchmark_data.iloc[idx]['Close']
                     self.history[-1]['benchmark_price'] = float(voo_price)
-            except Exception as e:
+            except Exception:
                 pass
 
     def write_simulation_state(self, current_date):
         """Serialize history to JSON for dashboard"""
-        # Convert Timestamps to str
         def default_serializer(obj):
             if isinstance(obj, (pd.Timestamp, pd.DatetimeIndex)):
                 return obj.strftime('%Y-%m-%d')
@@ -376,17 +437,13 @@ class Backtester:
 
     def write_snapshot(self, date):
         """Write a snapshot of the current state for event analysis."""
-        # Use nested directory: snapshots/sim_id/run_id/
         specific_snap_dir = os.path.join(self.snapshot_dir, self.simulation_id, f"run_{self.run_id}")
         os.makedirs(specific_snap_dir, exist_ok=True)
         
         snapshot_file = os.path.join(specific_snap_dir, f"snapshot_{date.strftime('%Y-%m-%d')}.json")
         
-        # We can dump the last history item + maybe extra FMS info?
-        # For now, just dumping the history record is sufficient as it contains 'events' and 'holdings'
         data = self.history[-1].copy()
         
-        # Serialize
         def default_serializer(obj):
             if isinstance(obj, (pd.Timestamp, pd.DatetimeIndex)):
                 return obj.strftime('%Y-%m-%d')

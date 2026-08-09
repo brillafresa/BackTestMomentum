@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.13.0] - 2026-08-09
+
+### Fixed
+- **Currency**: Cash, seed/target sizing, liquidation thresholds, and equity marks convert US/JP/HK prices via FX to KRW; stop avg/OHLC stay in listing currency.
+- **Accounting**: Day-T history is recorded before next-open fills; pending open orders execute at the start of a later session.
+- **Holidays**: FMS and include/exclude decisions still run on as-of data; intraday stops and open fills only when that ticker has a real bar (otherwise defer).
+- **Strategy**: Same-day slot refill after force-liquidate; subtract freed names from `buy_capital_needed`; include hard/trailing proceeds in liquidity projection; block same-ticker BUY after trailing half-stop; increment `liquidation_days_passed` on small-lot sells; `newly_liquidating` event flag.
+- **Docs**: Midpoint rule uses Day-T close; small-lot “매수” typo → 매도; Adj Close (FMS) vs OHLC (risk/execution) noted.
+
+### Added
+- `src/logic/currency.py` FX/session helpers; harness `tests/test_backtest_validity.py`.
+
 ## [v1.12.0] - 2026-08-09
 
 ### Changed
