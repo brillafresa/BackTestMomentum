@@ -45,11 +45,13 @@ def _ohlcv_with_trailing_breach() -> pd.DataFrame:
 def test_trailing_stop_order_attaches_5d_sma_not_exec_price() -> None:
     df = _ohlcv_with_trailing_breach()
     day = df.index[-1]
-    current_5d_ma = float(df["Close"].iloc[-5:].mean())
+    prior_5d_ma = float(df["Close"].iloc[-6:-1].mean())
     # Low avg so HARD_STOP (avg*0.93) stays below day_low; trail uses watermark.
+    # prior 5d MA must arm activation (doc: prior-day 5d MA >= avg*1.07).
     avg = 50.0
     highest = 120.0  # trail at 111.6; day_low=90
     day_low = float(df["Low"].iloc[-1])
+    assert prior_5d_ma >= avg * 1.07
     assert highest >= avg * 1.07
     assert day_low <= highest * 0.93
     assert day_low > avg * 0.93  # do not trip hard stop first
@@ -74,7 +76,7 @@ def test_trailing_stop_order_attaches_5d_sma_not_exec_price() -> None:
     assert trails, "Expected TRAILING_STOP_HALF sell"
     order = trails[0]
     assert order.reference_5d_ma is not None
-    assert order.reference_5d_ma == pytest.approx(current_5d_ma)
+    assert order.reference_5d_ma == pytest.approx(prior_5d_ma)
     assert order.execution_price is not None
     assert order.reference_5d_ma != order.execution_price
 

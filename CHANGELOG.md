@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.13.2] - 2026-08-10
+
+### Fixed
+- **Strategy/Engine (doc parity)**: Aligned trading rules with `STRATEGY_DESCRIPTION.md` SSOT:
+  - Trailing activation uses **prior-day** 5d SMA (not sticky HWM alone); HWM updates from prior-day SMA.
+  - Rescue is a dedicated top-50 ∩ close≥EMA50 pass (finite EMA required), **not** slot-gated; same-day `newly_liquidating` names are not rescued.
+  - Liquidation size mode frozen at `liquidation_start_total_val`; large lots use `max(1, ceil(start_shares/20))`.
+  - No liquidation slice scheduled without a session bar; pending next-open orders **dedupe** per ticker+signal.
+  - Buys above budget+90,000 KRW skip that day without inflating liquidity `buy_capital_needed`.
+- **Harness**: `tests/test_strategy_doc_parity.py`.
+
+## [v1.13.1] - 2026-08-10
+
+### Changed
+- **Strategy (Priority-2 trend exit)**: ACCUMULATING → LIQUIDATING now requires Day-T close < EMA50 **and** the last 3 closes (incl. Day T) each below that day’s SMA20 (was close < EMA50 alone).
+- **Docs**: `STRATEGY_DESCRIPTION.md`, README strategy blurb.
+- **Harness**: `tests/test_trend_exit_gate.py`.
+
 ## [v1.13.0] - 2026-08-09
 
 ### Fixed

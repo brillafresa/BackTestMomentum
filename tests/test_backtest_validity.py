@@ -223,24 +223,16 @@ def test_hard_stop_proceeds_count_toward_liquidity():
     positions["KEEPME.KS"].ticker = "KEEPME.KS"
     data_map = {"STOPME.KS": df_stop, "KEEPME.KS": df_keep}
     fms = pd.DataFrame({"FMS": [1.0, 1.0]}, index=["STOPME.KS", "KEEPME.KS"])
-    # Need 100k for KEEPME accumulation; cash=0 but hard stop frees 5000 — still short
-    # so use larger hard-stop position: 100 shares * 50 = 5000 still < 100k.
-    # Scale: 3000 shares * 50 = 150_000 > 100k target.
-    positions["STOPME.KS"].shares = 3000
-    positions["STOPME.KS"].total_invested = 200.0 * 3000
+    # Scale hard-stop so proceeds cover KEEPME daily TV (FMS>0 / top ranks → up to 300k).
+    # 7000 * 50 open = 350_000 KRW proceeds > 300k need.
+    positions["STOPME.KS"].shares = 7000
+    positions["STOPME.KS"].total_invested = 200.0 * 7000
 
     orders = engine.get_orders(
         day, positions, fms, data_map, cash_balance=0.0
     )
     assert positions["KEEPME.KS"].status == PositionStatus.ACCUMULATING
-    force = [
-        o
-        for o in orders
-        if o.signal_type == SignalType.SELL
-        and o.execution_price is None
-        and o.ticker == "KEEPME.KS"
-    ]
-    # KEEPME should not be force-switched to liquidating sells solely for cash
+    # KEEPME should not be force-switched to liquidating solely for cash
     assert positions["KEEPME.KS"].status != PositionStatus.LIQUIDATING
 
 

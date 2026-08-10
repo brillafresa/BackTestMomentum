@@ -97,6 +97,24 @@ class Backtester:
             return None
         return self.storage.load_data(ticker)
 
+    def _enqueue_next_open(self, orders: List[Order]) -> None:
+        """
+        Queue next-open decisions. Doc §5: if a fill is deferred (no bar), keep the
+        order — do not stack duplicates for the same ticker + signal.
+        """
+        for order in orders:
+            self._pending_orders = [
+                p
+                for p in self._pending_orders
+                if not (
+                    p.ticker == order.ticker
+                    and p.signal_type == order.signal_type
+                    and p.execution_price is None
+                    and order.execution_price is None
+                )
+            ]
+            self._pending_orders.append(order)
+
     def _try_fill_pending(self, execute_date: pd.Timestamp) -> int:
         """
         Attempt open fills for queued orders on ``execute_date``.
@@ -203,7 +221,7 @@ class Backtester:
                 self.execute_orders(imm_ready, date)
 
             # Queue next-open decisions (fills on a later session with a bar)
-            self._pending_orders.extend(next_open_orders)
+            self._enqueue_next_open(next_open_orders)
 
             for t, p in self.positions.items():
                 if p.status == PositionStatus.LIQUIDATING and p.newly_liquidating:
