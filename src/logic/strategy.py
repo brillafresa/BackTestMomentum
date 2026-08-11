@@ -51,7 +51,9 @@ class Order:
     reference_5d_ma: Optional[float] = None # For resetting trailing stop limit
 
 class StrategyEngine:
-    NEW_ENTRY_CANDIDATE_LIMIT = 20
+    # Combined-rank gate: candidate must be ≤ this FMS rank among
+    # (ACCUMULATING ∪ same-day admits ∪ candidate).
+    NEW_ENTRY_RANK_LIMIT = 20
 
     def __init__(self, max_positions: int = 100):
         self.max_positions = max_positions
@@ -235,44 +237,71 @@ class StrategyEngine:
         fx_hkdkrw: Optional[pd.Series],
     ) -> float:
         """
-        Fill ACCUMULATING slots from up to NEW_ENTRY_CANDIDATE_LIMIT names with
-        highest FMS among tickers that are not currently ACCUMULATING
-        (unheld or LIQUIDATING). Rank order; limited by remaining_spots.
+        Admit non-ACCUMULATING names (unheld or LIQUIDATING) in FMS order when
+        the candidate would rank within NEW_ENTRY_RANK_LIMIT among
+        (current ACCUMULATING + same-day admits + candidate). Limited by
+        remaining_spots. Same-day newly_liquidating names are skipped.
         """
         if remaining_spots <= 0 or len(universe_fms) == 0:
             return buy_capital_needed
+        if "FMS" not in universe_fms.columns:
+            return buy_capital_needed
 
-        candidates: List[str] = []
-        ordered = universe_fms
-        if "FMS" in universe_fms.columns:
-            ordered = universe_fms.sort_values("FMS", ascending=False)
+        fms_col = universe_fms["FMS"]
+        # Working set of tickers treated as ACCUMULATING for combined ranking
+        accum_set = {
+            t
+            for t, p in positions.items()
+            if p.status == PositionStatus.ACCUMULATING
+        }
+
+        ordered = universe_fms.sort_values("FMS", ascending=False)
         for cand in ordered.index.tolist():
-            p = positions.get(cand)
-            if p is not None and p.status == PositionStatus.ACCUMULATING:
-                continue
-            candidates.append(cand)
-            if len(candidates) >= self.NEW_ENTRY_CANDIDATE_LIMIT:
-                break
-
-        for cand in candidates:
             if remaining_spots <= 0:
                 break
             if cand in blocked_from_buy or cand in positions_to_close_intraday:
                 continue
-            if cand in new_buys:
+            if cand in accum_set or cand in new_buys:
                 continue
 
             p = positions.get(cand)
             if p is not None and p.status == PositionStatus.LIQUIDATING:
                 if p.newly_liquidating:
                     continue
-                # 편입 시작: LIQUIDATING → ACCUMULATING (slot consumed)
-                df = data_map.get(cand)
-                tv = self._get_target_value(cand, universe_fms, fms_ranks)
-                if df is not None and not self._within_buy_price_cap(
-                    cand, df, tv, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
-                ):
-                    continue
+            elif p is not None:
+                continue
+
+            if cand not in fms_col.index:
+                continue
+            cand_fms = float(fms_col.loc[cand])
+
+            # Rank cand within accum_set ∪ {cand} by FMS (desc)
+            combined_scores = []
+            for t in accum_set:
+                if t in fms_col.index:
+                    combined_scores.append(float(fms_col.loc[t]))
+                else:
+                    combined_scores.append(float("-inf"))
+            combined_scores.append(cand_fms)
+            combined_scores.sort(reverse=True)
+            # ties: worst (highest) rank among equals — use 1-based position of cand
+            rank = 1
+            for s in combined_scores:
+                if s > cand_fms:
+                    rank += 1
+                else:
+                    break
+            if rank > self.NEW_ENTRY_RANK_LIMIT:
+                continue
+
+            tv = self._get_target_value(cand, universe_fms, fms_ranks)
+            df = data_map.get(cand)
+            if df is not None and not self._within_buy_price_cap(
+                cand, df, tv, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
+            ):
+                continue
+
+            if p is not None and p.status == PositionStatus.LIQUIDATING:
                 p.status = PositionStatus.ACCUMULATING
                 p.liquidation_days_passed = 0
                 p.newly_liquidating = False
@@ -281,20 +310,11 @@ class StrategyEngine:
                 if cand not in potential_buys:
                     potential_buys.append(cand)
                     buy_capital_needed += tv
-                remaining_spots -= 1
-                continue
+            else:
+                new_buys.append(cand)
+                buy_capital_needed += tv
 
-            if p is not None:
-                continue
-
-            df = data_map.get(cand)
-            tv = self._get_target_value(cand, universe_fms, fms_ranks)
-            if df is not None and not self._within_buy_price_cap(
-                cand, df, tv, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
-            ):
-                continue
-            new_buys.append(cand)
-            buy_capital_needed += tv
+            accum_set.add(cand)
             remaining_spots -= 1
         return buy_capital_needed
 

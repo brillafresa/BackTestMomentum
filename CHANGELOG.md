@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.13.4] - 2026-08-11
+
+### Changed
+- **Strategy (new entry)**: Admit a non-`ACCUMULATING` name only if it ranks in the **top 20 by FMS** among current `ACCUMULATING` + same-day admits + itself (candidates reviewed in FMS order; free slots still capped at 100). Replaces “top 20 of the non-accumulating pool alone”.
+- **Docs / harness**: `STRATEGY_DESCRIPTION.md`, README; `tests/test_new_entry_top20.py`.
+
 ## [v1.13.3] - 2026-08-11
 
 ### Changed

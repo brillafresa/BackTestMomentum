@@ -1,11 +1,11 @@
 """
-Harness: new-entry pool is top-20 FMS among non-ACCUMULATING names
-(not global top-50 of the full universe).
+Harness: new entry only if candidate ranks in top-20 FMS among
+(current ACCUMULATING + same-day admits + candidate).
 """
 
 from __future__ import annotations
 
-from typing import Dict, List
+from typing import Dict
 
 import pandas as pd
 
@@ -28,15 +28,23 @@ def _ohlcv(n: int = 60, close: float = 50.0) -> pd.DataFrame:
 
 
 def _fms(scores: Dict[str, float]) -> pd.DataFrame:
-    return (
-        pd.DataFrame({"FMS": scores})
-        .sort_values("FMS", ascending=False)
+    return pd.DataFrame({"FMS": scores}).sort_values("FMS", ascending=False)
+
+
+def _accum(ticker: str) -> Position:
+    return Position(
+        ticker,
+        shares=10,
+        avg_price=40.0,
+        total_invested=400.0,
+        highest_5d_ma=40.0,
+        status=PositionStatus.ACCUMULATING,
     )
 
 
-def test_new_entry_limited_to_top20_non_accumulating():
-    """Rank 21 among non-ACCUMULATING must not start; ranks 1..20 may."""
-    scores = {f"T{i:02d}": float(100 - i) for i in range(1, 31)}  # T01 best .. T30 worst
+def test_empty_book_admits_at_most_20_by_combined_rank():
+    """Empty ACCUMULATING book → up to 20 highest-FMS non-accum may enter."""
+    scores = {f"T{i:02d}": float(100 - i) for i in range(1, 31)}
     fms = _fms(scores)
     data_map = {t: _ohlcv() for t in scores}
     day = next(iter(data_map.values())).index[-1]
@@ -49,35 +57,54 @@ def test_new_entry_limited_to_top20_non_accumulating():
     assert "T30" not in buy_tickers
 
 
-def test_new_entry_skips_already_accumulating_when_picking_top20():
-    """ACCUMULATING names are excluded from the candidate pool before top-20 cut."""
+def test_combined_rank_blocks_weak_candidates_when_book_already_strong():
+    """
+    Hold T01..T05 (best FMS). Combined top-20 fills with T06..T20 only;
+    T21+ cannot enter even though they are top-20 of the non-accum pool alone.
+    """
     scores = {f"T{i:02d}": float(100 - i) for i in range(1, 30)}
     fms = _fms(scores)
     data_map = {t: _ohlcv() for t in scores}
     day = next(iter(data_map.values())).index[-1]
-    positions = {
-        f"T{i:02d}": Position(
-            f"T{i:02d}",
-            shares=10,
-            avg_price=40.0,
-            total_invested=400.0,
-            highest_5d_ma=40.0,
-            status=PositionStatus.ACCUMULATING,
-        )
-        for i in range(1, 6)
-    }
+    positions = {f"T{i:02d}": _accum(f"T{i:02d}") for i in range(1, 6)}
     engine = StrategyEngine(max_positions=100)
     orders = engine.get_orders(day, positions, fms, data_map, cash_balance=1e12)
     buy_tickers = {o.ticker for o in orders if o.signal_type == SignalType.BUY}
-    # Pool = T06..T29; top20 = T06..T25 → T06 enters, T26+ must not as new entry
     assert "T06" in buy_tickers
-    assert "T25" in buy_tickers
-    assert "T26" not in buy_tickers
-    assert "T29" not in buy_tickers
+    assert "T20" in buy_tickers
+    assert "T21" not in buy_tickers
+    assert "T25" not in buy_tickers
 
 
-def test_liquidating_in_top20_non_accum_can_restart_accumulating():
-    """Non-ACCUMULATING includes LIQUIDATING; high-FMS liq may 편입 시작."""
+def test_weak_candidate_rejected_when_twenty_stronger_accumulating():
+    """If 20 ACCUMULATING already outrank a candidate, that candidate cannot enter."""
+    scores = {f"H{i:02d}": float(200 - i) for i in range(1, 21)}  # H01..H20
+    scores["WEAK"] = 1.0
+    fms = _fms(scores)
+    data_map = {t: _ohlcv() for t in scores}
+    day = next(iter(data_map.values())).index[-1]
+    positions = {f"H{i:02d}": _accum(f"H{i:02d}") for i in range(1, 21)}
+    engine = StrategyEngine(max_positions=100)
+    orders = engine.get_orders(day, positions, fms, data_map, cash_balance=1e12)
+    buy_tickers = {o.ticker for o in orders if o.signal_type == SignalType.BUY}
+    assert "WEAK" not in buy_tickers
+
+
+def test_strong_candidate_enters_even_with_fullish_strong_book():
+    """Candidate with FMS above the book still ranks ≤20 and may enter."""
+    scores = {f"H{i:02d}": float(50 - i) for i in range(1, 16)}  # 15 held
+    scores["STAR"] = 100.0
+    fms = _fms(scores)
+    data_map = {t: _ohlcv() for t in scores}
+    day = next(iter(data_map.values())).index[-1]
+    positions = {f"H{i:02d}": _accum(f"H{i:02d}") for i in range(1, 16)}
+    engine = StrategyEngine(max_positions=100)
+    orders = engine.get_orders(day, positions, fms, data_map, cash_balance=1e12)
+    buy_tickers = {o.ticker for o in orders if o.signal_type == SignalType.BUY}
+    assert "STAR" in buy_tickers
+
+
+def test_liquidating_can_restart_if_combined_top20():
     scores = {"LIQ": 50.0, "NEW": 40.0, "WEAK": 1.0}
     fms = _fms(scores)
     data_map = {t: _ohlcv(close=50.0) for t in scores}

@@ -145,7 +145,7 @@ def test_newly_force_liquidated_not_rescued_same_day():
 
 
 def test_rescue_requires_finite_ema50():
-    """Rescue path still needs finite EMA50; keep name outside new-entry top-20 pool."""
+    """Rescue path still needs finite EMA50; keep name out of combined-rank top-20 admits."""
     engine = StrategyEngine(max_positions=5)
     # Short history → EMA50 nan; must NOT rescue via top50∩EMA50
     df = _ohlcv([100.0] * 10)
@@ -160,7 +160,7 @@ def test_rescue_requires_finite_ema50():
         liquidation_start_shares=5,
         liquidation_start_total_val=500.0,
     )
-    # Higher-FMS fillers occupy the non-ACCUM top-20 new-entry slots
+    # Higher-FMS fillers fill combined top-20 admits first
     scores = {f"F{i:02d}": float(100 - i) for i in range(1, 25)}
     scores["SHORT.KS"] = 0.1
     fms = pd.DataFrame({"FMS": scores}).sort_values("FMS", ascending=False)
