@@ -2,7 +2,7 @@
 Harness: Priority-2 trend exit gate.
 
 ACCUMULATING → LIQUIDATING when:
-  Day-T close < EMA50 AND last 3 closes (incl. Day T) each < SMA20 (as-of that day).
+  Day-T close < EMA20 AND last 5 closes (incl. Day T) each < SMA20 (as-of that day).
 """
 
 from __future__ import annotations
@@ -55,25 +55,31 @@ def _run(df: pd.DataFrame) -> Position:
     return pos
 
 
-def test_trend_exit_when_below_ema50_and_three_closes_under_sma20():
-    pos = _run(_flat_then_tail(60, 100.0, [70.0, 68.0, 65.0]))
+def test_trend_exit_when_below_ema20_and_five_closes_under_sma20():
+    pos = _run(_flat_then_tail(60, 100.0, [70.0, 68.0, 66.0, 64.0, 62.0]))
     assert pos.status == PositionStatus.LIQUIDATING
     assert pos.newly_liquidating is True
 
 
-def test_no_trend_exit_when_only_two_of_three_closes_under_sma20():
-    """Close < EMA50 alone is not enough — need all 3 closes < SMA20."""
-    pos = _run(_flat_then_tail(60, 100.0, [100.0, 70.0, 65.0]))
+def test_no_trend_exit_when_only_four_of_five_closes_under_sma20():
+    """Need all 5 closes < SMA20 — four is not enough."""
+    pos = _run(_flat_then_tail(60, 100.0, [100.0, 70.0, 68.0, 66.0, 64.0]))
     assert pos.status == PositionStatus.ACCUMULATING
 
 
-def test_no_trend_exit_when_close_not_below_ema50():
-    pos = _run(_flat_then_tail(60, 100.0, [100.0, 100.0, 100.0]))
+def test_no_trend_exit_when_close_not_below_ema20():
+    pos = _run(_flat_then_tail(60, 100.0, [100.0, 100.0, 100.0, 100.0, 100.0]))
     assert pos.status == PositionStatus.ACCUMULATING
 
 
 def test_meets_trend_exit_gate_helper():
     engine = StrategyEngine()
-    assert engine.meets_trend_exit_gate(_flat_then_tail(60, 100.0, [70.0, 68.0, 65.0]))
-    assert not engine.meets_trend_exit_gate(_flat_then_tail(60, 100.0, [100.0, 70.0, 65.0]))
-    assert not engine.meets_trend_exit_gate(_flat_then_tail(60, 100.0, [100.0, 100.0, 100.0]))
+    assert engine.meets_trend_exit_gate(
+        _flat_then_tail(60, 100.0, [70.0, 68.0, 66.0, 64.0, 62.0])
+    )
+    assert not engine.meets_trend_exit_gate(
+        _flat_then_tail(60, 100.0, [100.0, 70.0, 68.0, 66.0, 64.0])
+    )
+    assert not engine.meets_trend_exit_gate(
+        _flat_then_tail(60, 100.0, [100.0, 100.0, 100.0, 100.0, 100.0])
+    )

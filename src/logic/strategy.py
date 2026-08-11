@@ -51,6 +51,8 @@ class Order:
     reference_5d_ma: Optional[float] = None # For resetting trailing stop limit
 
 class StrategyEngine:
+    NEW_ENTRY_CANDIDATE_LIMIT = 20
+
     def __init__(self, max_positions: int = 100):
         self.max_positions = max_positions
     
@@ -66,20 +68,18 @@ class StrategyEngine:
 
     def meets_trend_exit_gate(self, df: pd.DataFrame) -> bool:
         """
-        Priority-2 trend exit: Day-T close < EMA50 and the last 3 closes
+        Priority-2 trend exit: Day-T close < EMA20 and the last 5 closes
         (incl. Day T) are each below that day's SMA20.
         """
-        if df is None or len(df) < 50:
+        if df is None or len(df) < 24:
             return False
         close = df["Close"].astype(float)
-        ema50 = self.calculate_ema(close, 50)
-        if np.isnan(ema50) or float(close.iloc[-1]) >= float(ema50):
-            return False
-        if len(close) < 22:
+        ema20 = self.calculate_ema(close, 20)
+        if np.isnan(ema20) or float(close.iloc[-1]) >= float(ema20):
             return False
         sma20 = close.rolling(window=20, min_periods=20).mean()
-        tail_close = close.iloc[-3:]
-        tail_sma = sma20.iloc[-3:]
+        tail_close = close.iloc[-5:]
+        tail_sma = sma20.iloc[-5:]
         if tail_sma.isna().any():
             return False
         return bool((tail_close < tail_sma).all())
@@ -217,7 +217,7 @@ class StrategyEngine:
                     buy_capital_needed += tv
         return buy_capital_needed
 
-    def _append_top50_entries(
+    def _append_new_entries(
         self,
         universe_fms: pd.DataFrame,
         positions: Dict[str, Position],
@@ -234,26 +234,64 @@ class StrategyEngine:
         fx_jpykrw: Optional[pd.Series],
         fx_hkdkrw: Optional[pd.Series],
     ) -> float:
-        """Fill freed ACCUMULATING slots from FMS top-50 (same-day slot replace)."""
+        """
+        Fill ACCUMULATING slots from up to NEW_ENTRY_CANDIDATE_LIMIT names with
+        highest FMS among tickers that are not currently ACCUMULATING
+        (unheld or LIQUIDATING). Rank order; limited by remaining_spots.
+        """
         if remaining_spots <= 0 or len(universe_fms) == 0:
             return buy_capital_needed
-        top_50 = universe_fms.head(50).index.tolist()
-        for cand in top_50:
+
+        candidates: List[str] = []
+        ordered = universe_fms
+        if "FMS" in universe_fms.columns:
+            ordered = universe_fms.sort_values("FMS", ascending=False)
+        for cand in ordered.index.tolist():
+            p = positions.get(cand)
+            if p is not None and p.status == PositionStatus.ACCUMULATING:
+                continue
+            candidates.append(cand)
+            if len(candidates) >= self.NEW_ENTRY_CANDIDATE_LIMIT:
+                break
+
+        for cand in candidates:
             if remaining_spots <= 0:
                 break
-            if cand in blocked_from_buy:
-                continue
-            if cand in positions:
+            if cand in blocked_from_buy or cand in positions_to_close_intraday:
                 continue
             if cand in new_buys:
                 continue
+
+            p = positions.get(cand)
+            if p is not None and p.status == PositionStatus.LIQUIDATING:
+                if p.newly_liquidating:
+                    continue
+                # 편입 시작: LIQUIDATING → ACCUMULATING (slot consumed)
+                df = data_map.get(cand)
+                tv = self._get_target_value(cand, universe_fms, fms_ranks)
+                if df is not None and not self._within_buy_price_cap(
+                    cand, df, tv, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
+                ):
+                    continue
+                p.status = PositionStatus.ACCUMULATING
+                p.liquidation_days_passed = 0
+                p.newly_liquidating = False
+                p.liquidation_start_shares = 0
+                p.liquidation_start_total_val = 0.0
+                if cand not in potential_buys:
+                    potential_buys.append(cand)
+                    buy_capital_needed += tv
+                remaining_spots -= 1
+                continue
+
+            if p is not None:
+                continue
+
             df = data_map.get(cand)
             tv = self._get_target_value(cand, universe_fms, fms_ranks)
             if df is not None and not self._within_buy_price_cap(
                 cand, df, tv, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
             ):
-                # Still consume a slot intent? Doc: skip buy that day only — for
-                # unheld names we simply do not start the position today.
                 continue
             new_buys.append(cand)
             buy_capital_needed += tv
@@ -375,7 +413,7 @@ class StrategyEngine:
         remaining_spots = self.max_positions - accumulating_count
         new_buys: List[str] = []
         
-        buy_capital_needed = self._append_top50_entries(
+        buy_capital_needed = self._append_new_entries(
             universe_fms,
             positions,
             fms_ranks,
@@ -518,9 +556,9 @@ class StrategyEngine:
                     if c in cand_info:
                         cand_info.remove(c)
 
-            # Same-day slot replace: refill top-50 entries into freed spots
+            # Same-day slot replace: refill new entries into freed spots
             remaining_spots = self.max_positions - accumulating_count
-            buy_capital_needed = self._append_top50_entries(
+            buy_capital_needed = self._append_new_entries(
                 universe_fms,
                 positions,
                 fms_ranks,

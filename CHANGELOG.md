@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.13.3] - 2026-08-11
+
+### Changed
+- **Strategy (Priority-2 trend exit)**: ACCUMULATING → LIQUIDATING now requires Day-T close < **EMA20** and the last **5** closes (incl. Day T) each below that day’s SMA20 (was EMA50 + 3 days).
+- **Strategy (new entry)**: New entries come from up to **20** highest-FMS names that are **not** currently `ACCUMULATING` (unheld or `LIQUIDATING` restart), limited by free slots (was global FMS top-50 unheld only). Rescue (top-50 ∩ close≥EMA50) is unchanged.
+- **Docs**: `STRATEGY_DESCRIPTION.md`, README strategy blurb.
+- **Harness**: `tests/test_trend_exit_gate.py`, `tests/test_new_entry_top20.py`.
+
 ## [v1.13.2] - 2026-08-10
 
 ### Fixed

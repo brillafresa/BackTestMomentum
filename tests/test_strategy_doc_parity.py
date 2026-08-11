@@ -145,8 +145,9 @@ def test_newly_force_liquidated_not_rescued_same_day():
 
 
 def test_rescue_requires_finite_ema50():
+    """Rescue path still needs finite EMA50; keep name outside new-entry top-20 pool."""
     engine = StrategyEngine(max_positions=5)
-    # Short history → EMA50 nan; must NOT rescue
+    # Short history → EMA50 nan; must NOT rescue via top50∩EMA50
     df = _ohlcv([100.0] * 10)
     day = df.index[-1]
     pos = Position(
@@ -159,8 +160,13 @@ def test_rescue_requires_finite_ema50():
         liquidation_start_shares=5,
         liquidation_start_total_val=500.0,
     )
-    fms = pd.DataFrame({"FMS": [5.0]}, index=["SHORT.KS"])
-    engine.get_orders(day, {"SHORT.KS": pos}, fms, {"SHORT.KS": df}, cash_balance=1e9)
+    # Higher-FMS fillers occupy the non-ACCUM top-20 new-entry slots
+    scores = {f"F{i:02d}": float(100 - i) for i in range(1, 25)}
+    scores["SHORT.KS"] = 0.1
+    fms = pd.DataFrame({"FMS": scores}).sort_values("FMS", ascending=False)
+    data_map = {t: _ohlcv([100.0] * 60) for t in scores}
+    data_map["SHORT.KS"] = df
+    engine.get_orders(day, {"SHORT.KS": pos}, fms, data_map, cash_balance=1e9)
     assert pos.status == PositionStatus.LIQUIDATING
 
 
