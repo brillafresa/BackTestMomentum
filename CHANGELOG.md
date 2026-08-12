@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.13.5] - 2026-08-12
+
+### Changed
+- **Strategy (daily accumulation budget)**: Outside universe FMS top-10, size by **ACCUMULATING-cohort FMS median** (top half → 200k KRW, bottom half incl. -999 → 100k) instead of `FMS > 0`.
+- **Docs / harness**: `STRATEGY_DESCRIPTION.md`; `tests/test_accum_budget_tiers.py`.
+
 ## [v1.13.4] - 2026-08-11
 
 ### Changed

@@ -129,19 +129,41 @@ class StrategyEngine:
         )
         return px_krw <= target_value + 90_000.0
 
-    def _get_target_value(self, ticker: str, universe_fms: pd.DataFrame, ranks: pd.Series) -> float:
+    def _get_target_value(
+        self,
+        ticker: str,
+        universe_fms: pd.DataFrame,
+        ranks: pd.Series,
+        accumulating_tickers: set,
+    ) -> float:
+        """
+        Daily buy budget (KRW):
+        - Universe FMS rank ≤ 10 → 300,000
+        - Else, among accumulating_tickers (should include ``ticker``):
+          FMS >= cohort median → 200,000; else → 100,000
+        """
         fms_val = -999.0
         rank = 9999
         if ticker in universe_fms.index:
-            fms_val = universe_fms.loc[ticker, 'FMS']
-            rank = ranks.get(ticker, 9999)
-            
+            fms_val = float(universe_fms.loc[ticker, "FMS"])
+            rank = float(ranks.get(ticker, 9999))
+
         if rank <= 10:
             return 300_000.0
-        elif fms_val > 0:
-            return 200_000.0
-        else:
+
+        cohort = set(accumulating_tickers) | {ticker}
+        vals = []
+        for t in cohort:
+            if t in universe_fms.index:
+                vals.append(float(universe_fms.loc[t, "FMS"]))
+            elif t == ticker:
+                vals.append(float(fms_val))
+        if not vals:
             return 100_000.0
+        median = float(np.median(vals))
+        if fms_val >= median:
+            return 200_000.0
+        return 100_000.0
 
     def _fx(
         self,
@@ -211,7 +233,14 @@ class StrategyEngine:
             p.liquidation_start_shares = 0
             p.liquidation_start_total_val = 0.0
             if ticker not in potential_buys:
-                tv = self._get_target_value(ticker, universe_fms, fms_ranks)
+                accum_now = {
+                    t
+                    for t, pos in positions.items()
+                    if pos.status == PositionStatus.ACCUMULATING
+                }
+                tv = self._get_target_value(
+                    ticker, universe_fms, fms_ranks, accum_now
+                )
                 if self._within_buy_price_cap(
                     ticker, df, tv, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
                 ):
@@ -294,7 +323,7 @@ class StrategyEngine:
             if rank > self.NEW_ENTRY_RANK_LIMIT:
                 continue
 
-            tv = self._get_target_value(cand, universe_fms, fms_ranks)
+            tv = self._get_target_value(cand, universe_fms, fms_ranks, accum_set)
             df = data_map.get(cand)
             if df is not None and not self._within_buy_price_cap(
                 cand, df, tv, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
@@ -404,7 +433,14 @@ class StrategyEngine:
                      p.newly_liquidating = True
                 
                 if p.status == PositionStatus.ACCUMULATING:
-                    tv = self._get_target_value(ticker, universe_fms, fms_ranks)
+                    accum_now = {
+                        t
+                        for t, pos in positions.items()
+                        if pos.status == PositionStatus.ACCUMULATING
+                    }
+                    tv = self._get_target_value(
+                        ticker, universe_fms, fms_ranks, accum_now
+                    )
                     df_acc = data_map.get(ticker)
                     if df_acc is not None and self._within_buy_price_cap(
                         ticker, df_acc, tv, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
@@ -524,7 +560,14 @@ class StrategyEngine:
                 
                 if tick in potential_buys:
                     potential_buys.remove(tick)
-                    buy_capital_needed -= self._get_target_value(tick, universe_fms, fms_ranks)
+                    accum_now = {
+                        t
+                        for t, pos in positions.items()
+                        if pos.status == PositionStatus.ACCUMULATING
+                    }
+                    buy_capital_needed -= self._get_target_value(
+                        tick, universe_fms, fms_ranks, accum_now | {tick}
+                    )
                     
                 curr_val = self._krw_value(
                     tick, p.shares, c['price'], date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
@@ -636,13 +679,20 @@ class StrategyEngine:
 
         # Generate BUY Orders SECOND
         buy_orders_temp = []
+        accum_for_budget = {
+            t
+            for t, pos in positions.items()
+            if pos.status == PositionStatus.ACCUMULATING
+        } | set(new_buys)
         for ticker in potential_buys + new_buys:
             if ticker in blocked_from_buy:
                 continue
             if ticker in positions and positions[ticker].status == PositionStatus.LIQUIDATING:
                 continue
             
-            tv = self._get_target_value(ticker, universe_fms, fms_ranks)
+            tv = self._get_target_value(
+                ticker, universe_fms, fms_ranks, accum_for_budget
+            )
             fms_val = -999.0
             if len(universe_fms) > 0 and ticker in universe_fms.index:
                 fms_val = universe_fms.loc[ticker, 'FMS']
