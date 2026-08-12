@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.13.6] - 2026-08-12
+
+### Added
+- **Entry survival gate (Score B):** After Top20 FMS admit, reject new entries with `Vol20_Ann > 0.45` (`gate_vol_cap`). PRODUCTION FMS (`alive_pullback_v5`) unchanged for ranking/sizing.
+- **EQ lab:** `docs/ENTRY_QUALITY_EXHAUSTIVE.md`, aligned UniverseSimulator panel, gate harness (`src/logic/entry_gate.py`).
+- Session `eq_t2_gate` Gate C holdout: hard-rate 3.16%→2.48%, return −3.73%→−2.32% vs ungated aligned baseline.
+
+### Changed
+- Default `StrategyEngine` / `Backtester` use production entry gate (pass `EntryGateConfig(gate_id="gate_none")` to disable).
+
 ## [v1.13.5] - 2026-08-12
 
 ### Changed

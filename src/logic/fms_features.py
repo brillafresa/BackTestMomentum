@@ -685,6 +685,22 @@ def _symbol_features(series: pd.Series, *, window_days: int) -> Dict[str, float]
         )
     else:
         out["STALE_AFTER_RUN"] = np.nan
+
+    # L3 lab features (ignored by production alive_pullback scorer).
+    win21 = visible.iloc[-min(21, len(visible)) :]
+    if len(win21) >= 5 and float(win21.max()) > 0:
+        out["EXT_FROM_HIGH_21"] = float(
+            max(float(win21.max()) / float(win21.iloc[-1]) - 1.0, 0.0)
+        )
+    else:
+        out["EXT_FROM_HIGH_21"] = np.nan
+    rets10 = np.log(visible.where(visible > 0)).diff().dropna().iloc[
+        -min(10, len(visible)) :
+    ]
+    if len(rets10) >= 5:
+        out["NEG_DAY_FRAC_10D"] = float((rets10 < 0).mean())
+    else:
+        out["NEG_DAY_FRAC_10D"] = np.nan
     return out
 
 
@@ -744,6 +760,10 @@ def build_panel_feature_frame(
     out["DOWN_STREAK_5D"] = sym_frame["DOWN_STREAK_5D"]
     out["AboveEMA50"] = sym_frame["AboveEMA50"]
     out["MaxDD_Pct"] = sym_frame["MaxDD_Pct"]
+    # L3: vol per unit |3m return| (chop). Production scorer ignores this column.
+    r3m_abs = out["R_3M"].astype(float).abs().fillna(0.0)
+    vol = out["Vol20_Ann"].astype(float).fillna(0.0)
+    out["CHOP_RATIO"] = vol / (r3m_abs + 0.05)
     # Visible-window policy: omit R_4M from scratch refit features.
     return out
 
@@ -778,6 +798,7 @@ def score_production_fms_features(
     reference_features: Optional[pd.DataFrame] = None,
     disqualified_symbols: Optional[set[str]] = None,
     apply_cash_gate: bool = True,
+    params: Optional[Mapping[str, float]] = None,
 ) -> pd.Series:
     """Score production FMS (v5.0.0 alive_pullback).
 
@@ -785,11 +806,15 @@ def score_production_fms_features(
     and ``apply_cash_gate`` are accepted for API compatibility but unused — the
     absolute-return floor and stale/jump penalties replace the old relative-Z
     cash gate. Tradeability disqualification still forces ``FMS = -999``.
+
+    ``params`` defaults to ``PRODUCTION_ALIVE_PULLBACK_PARAMS``. Lab calibration
+    may inject candidates; do not overwrite PRODUCTION in place during search.
     """
     del reference_features, apply_cash_gate  # API compat; absolute scorer
-    score = score_alive_pullback_from_params(
-        features, PRODUCTION_ALIVE_PULLBACK_PARAMS
+    use_params: Mapping[str, float] = (
+        PRODUCTION_ALIVE_PULLBACK_PARAMS if params is None else params
     )
+    score = score_alive_pullback_from_params(features, use_params)
     if disqualified_symbols:
         score.loc[score.index.intersection(disqualified_symbols)] = -999.0
     return score.rename("FMS")
@@ -863,6 +888,9 @@ FEATURE_DIRECTION: Dict[str, int] = {
     "RECENT_JUMP_SHARE_5D": -1,
     "MID_DIP_RECOVERY": 1,
     "STALE_AFTER_RUN": -1,
+    "EXT_FROM_HIGH_21": -1,
+    "NEG_DAY_FRAC_10D": -1,
+    "CHOP_RATIO": -1,
 }
 
 

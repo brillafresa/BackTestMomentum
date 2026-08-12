@@ -6,11 +6,18 @@ Typical contents after a run:
 
 | Path | Role |
 |------|------|
-| `simulation_state.json` | Latest serialized history for the dashboard |
-| `snapshots/<simulation_id>/run_*/snapshot_*.json` | Optional per-day event dumps |
+| `simulation_state.json` | Latest serialized history for the dashboard (includes FMS fingerprints when present) |
+| `snapshots/<simulation_id>/run_*/snapshot_*.json` | Optional per-day event dumps (FMS `scorer_fingerprint` / `production_fingerprint`) |
 | `simulation_report_dry.csv` / `simulation_report_full.csv` | Monte Carlo CSV outputs (when enabled) |
+| `fms_lab/` | FMS / EQ lab sessions, baselines, gate BT logs (`docs/FMS_CALIBRATION.md`, `docs/ENTRY_QUALITY_EXHAUSTIVE.md`) — **local only** |
+| `observe_*/` | Ad-hoc observation BTs (local only) |
+| `archive/<fingerprint>/` | Obsolete BT artifacts moved by `scripts/purge_obsolete_backtests.py` (keep ≤2 fingerprints) |
+
+Snapshots / state may include `entry_gate_id` / `entry_gate_fingerprint` alongside FMS fingerprints (v1.13.6+).
 
 A fresh clone has an empty or absent `logs/` directory until you run `run_simulation.bat` or `python -m src.main`.
+
+**Fingerprint / purge:** After an FMS production promote, archive or delete runs whose fingerprint ≠ current production (`python scripts/purge_obsolete_backtests.py --legacy-as-obsolete`). Dry-run is default; pass `--execute` to apply. Never delete `data/` or `tests/fixtures/`.
 
 ---
 

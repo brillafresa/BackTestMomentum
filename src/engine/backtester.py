@@ -9,6 +9,9 @@ from src.logic.universe import UniverseSimulator
 from src.logic.analysis import FMSCalculator
 from src.logic.strategy import StrategyEngine, Position, Order, SignalType, PositionStatus, BuyLot
 from src.logic.currency import fx_rate_to_krw, has_bar_on, local_to_krw
+from src.logic.fms_fingerprint import fingerprint_metadata
+from src.logic.fms_features import PRODUCTION_FORMULA_ID
+from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 from src.data.storage import StorageManager
 from src.data.fx_loader import load_fx_for_fms
 
@@ -27,7 +30,11 @@ class Backtester:
                  fx_jpykrw: Optional[pd.Series] = None,
                  fx_hkdkrw: Optional[pd.Series] = None,
                  seed_symbols: Optional[List[str]] = None,
-                 seed_value: float = 10_000_000.0):
+                 seed_value: float = 10_000_000.0,
+                 fms_params: Optional[Dict[str, float]] = None,
+                 fms_session_id: Optional[str] = None,
+                 fms_formula_id: Optional[str] = None,
+                 entry_gate: Optional[EntryGateConfig] = None):
         
         self.start_date = start_date
         self.end_date = end_date
@@ -40,6 +47,20 @@ class Backtester:
         
         self.simulation_id = simulation_id
         self.run_id = run_id
+        self.fms_params = fms_params
+        self.fms_session_id = fms_session_id
+        self.fms_formula_id = fms_formula_id
+        self.entry_gate = (
+            entry_gate if entry_gate is not None else EntryGateConfig.production()
+        )
+        self._fms_meta = {
+            **fingerprint_metadata(
+                fms_params,
+                fms_session_id=fms_session_id,
+                formula_id=fms_formula_id or PRODUCTION_FORMULA_ID,
+            ),
+            **self.entry_gate.to_meta(),
+        }
 
         self._fx_usdkrw = fx_usdkrw
         self._fx_jpykrw = fx_jpykrw
@@ -57,7 +78,7 @@ class Backtester:
         
         # Logic Components
         self.universe_sim = UniverseSimulator(storage)
-        self.strategy = StrategyEngine()
+        self.strategy = StrategyEngine(entry_gate=self.entry_gate)
         
         # Loader for master symbol list
         self.master_list = [] 
@@ -172,6 +193,8 @@ class Backtester:
                 fx_usdkrw=fx_usdkrw,
                 fx_jpykrw=fx_jpykrw,
                 fx_hkdkrw=fx_hkdkrw,
+                params=self.fms_params,
+                formula_id=self.fms_formula_id,
             )
             
             # 4. Strategy Signal Generation
@@ -418,7 +441,8 @@ class Backtester:
             'equity': equity,
             'positions': len(self.positions),
             'holdings': holdings_list,
-            'events': self.daily_events.copy()
+            'events': self.daily_events.copy(),
+            **self._fms_meta,
         })
         
         if self.benchmark_data is not None and not self.benchmark_data.empty:
@@ -441,7 +465,10 @@ class Backtester:
             "metadata": {
                 "start_date": self.start_date.strftime('%Y-%m-%d'),
                 "end_date": self.end_date.strftime('%Y-%m-%d'),
-                "initial_capital": self.initial_capital
+                "initial_capital": self.initial_capital,
+                "simulation_id": self.simulation_id,
+                "run_id": self.run_id,
+                **self._fms_meta,
             },
             "current_date": current_date.strftime('%Y-%m-%d'),
             "history": self.history

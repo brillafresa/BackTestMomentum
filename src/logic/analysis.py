@@ -7,12 +7,14 @@ compatibility with the backtester but does not affect the score.
 
 from __future__ import annotations
 
-from typing import Dict, Optional, Set
+from typing import Dict, Mapping, Optional, Set
 
 import numpy as np
 import pandas as pd
 
 from src.logic.fms_features import (
+    PRODUCTION_ALIVE_PULLBACK_PARAMS,
+    PRODUCTION_FORMULA_ID,
     PRODUCTION_FMS_COLUMNS,
     build_panel_feature_frame,
     score_production_fms_features,
@@ -123,6 +125,8 @@ class FMSCalculator:
         fx_jpykrw: Optional[pd.Series] = None,
         fx_hkdkrw: Optional[pd.Series] = None,
         reference_tickers: Optional[Set[str]] = None,
+        params: Optional[Mapping[str, float]] = None,
+        formula_id: Optional[str] = None,
     ) -> pd.DataFrame:
         """
         data_map: {ticker: OHLCV history up to current date}
@@ -131,10 +135,18 @@ class FMSCalculator:
         prices. ``reference_tickers`` is ignored for scoring (API compat).
         Tradeability failures receive ``FMS = -999``.
 
+        ``params`` injects alive_pullback weights (lab / gate BT). Default
+        ``None`` uses frozen PRODUCTION params — never overwrite those in place
+        during search.
+
+        ``formula_id`` defaults to production; L2 lab ids dispatch to
+        ``src.logic.fms_lab.formulas_l2`` without editing PRODUCTION.
+
         Multi-market panels use ``harmonize_calendar`` so each column stops at
         its native last trading day (no trailing ffill past as-of).
         """
         del reference_tickers  # absolute scorer; keep kwarg for call-site compat
+        fid = formula_id or PRODUCTION_FORMULA_ID
 
         series_map: Dict[str, pd.Series] = {}
         disqualified: Set[str] = set()
@@ -170,9 +182,27 @@ class FMSCalculator:
         if features.empty:
             return pd.DataFrame()
 
-        fms = score_production_fms_features(
-            features, disqualified_symbols=disqualified
-        )
+        if fid == PRODUCTION_FORMULA_ID:
+            fms = score_production_fms_features(
+                features, disqualified_symbols=disqualified, params=params
+            )
+        else:
+            use_params = (
+                PRODUCTION_ALIVE_PULLBACK_PARAMS if params is None else params
+            )
+            if fid.startswith("alive_pullback_l3_"):
+                from src.logic.fms_lab.formulas_l3 import score_l3
+
+                fms = score_l3(fid, features, use_params)
+            else:
+                from src.logic.fms_lab.formulas_l2 import score_l2
+
+                fms = score_l2(fid, features, use_params)
+            if disqualified:
+                fms.loc[fms.index.intersection(disqualified)] = -999.0
+            fms = fms.rename("FMS")
+
+        from src.logic.fms_lab.formulas_l3 import L3_EXTRA_COLUMNS
 
         keep_cols = [
             c
@@ -185,9 +215,12 @@ class FMSCalculator:
                 "Vol20_Ann",
                 "MaxDD_Pct",
                 *PRODUCTION_FMS_COLUMNS,
+                *L3_EXTRA_COLUMNS,
             )
             if c in features.columns
         ]
+        # de-dupe while preserving order
+        keep_cols = list(dict.fromkeys(keep_cols))
         out = features.reindex(columns=keep_cols).copy()
         out["FMS"] = fms
         for t in disqualified:

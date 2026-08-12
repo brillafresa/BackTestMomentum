@@ -5,6 +5,7 @@ from enum import Enum
 from dataclasses import dataclass, field
 
 from src.logic.currency import fx_rate_to_krw, has_bar_on, local_to_krw
+from src.logic.entry_gate import EntryGateConfig, GATE_NONE, passes_entry_gate
 
 
 class PositionStatus(Enum):
@@ -55,8 +56,16 @@ class StrategyEngine:
     # (ACCUMULATING ∪ same-day admits ∪ candidate).
     NEW_ENTRY_RANK_LIMIT = 20
 
-    def __init__(self, max_positions: int = 100):
+    def __init__(
+        self,
+        max_positions: int = 100,
+        entry_gate: Optional[EntryGateConfig] = None,
+    ):
         self.max_positions = max_positions
+        # None → production EQ gate; pass EntryGateConfig(GATE_NONE) to disable.
+        self.entry_gate = (
+            entry_gate if entry_gate is not None else EntryGateConfig.production()
+        )
     
     def calculate_ema(self, prices: pd.Series, span: int) -> float:
         if len(prices) < span:
@@ -322,6 +331,16 @@ class StrategyEngine:
                     break
             if rank > self.NEW_ENTRY_RANK_LIMIT:
                 continue
+
+            # Entry survival gate (Score B): after Top20, before price-cap.
+            if self.entry_gate.gate_id != GATE_NONE:
+                row = {}
+                if cand in universe_fms.index:
+                    row = universe_fms.loc[cand].to_dict()
+                if not passes_entry_gate(
+                    row, self.entry_gate.gate_id, self.entry_gate.params
+                ):
+                    continue
 
             tv = self._get_target_value(cand, universe_fms, fms_ranks, accum_set)
             df = data_map.get(cand)
