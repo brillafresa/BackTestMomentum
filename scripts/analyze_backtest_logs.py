@@ -1,16 +1,17 @@
 """
 Offline alpha analysis from MC backtest logs (no network, no strategy mutation).
 
-Batch: logs/snapshots/<sim_id>/run_{1,2,3}/
-Partial run_3 also uses logs/simulation_state.json when present.
+Batch: logs/snapshots/<sim_id>/run_*/
 Prices: data/*.parquet
 
 Usage (repo root):
     python scripts/analyze_backtest_logs.py
+    python scripts/analyze_backtest_logs.py --sim-id 20260812_224919 --strategy-version reset_obs_v1136
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from dataclasses import asdict, dataclass
@@ -37,6 +38,32 @@ OUT_JSON = OUT_DIR / f"alpha_analysis_{SIM_ID}.json"
 INITIAL_CAPITAL = 300_000_000.0
 SEED = {"VOO", "QQQ", "IAU", "102110.KS"}
 STRATEGY_VERSION = "v1.13.5"
+
+
+def configure(
+    sim_id: str,
+    *,
+    strategy_version: Optional[str] = None,
+    out_json: Optional[Path] = None,
+) -> None:
+    """Rebind module paths for a simulation batch."""
+    global SIM_ID, SNAP_ROOT, OUT_JSON, STRATEGY_VERSION
+    SIM_ID = sim_id
+    SNAP_ROOT = ROOT / "logs" / "snapshots" / SIM_ID
+    OUT_JSON = out_json or (OUT_DIR / f"alpha_analysis_{SIM_ID}.json")
+    if strategy_version is not None:
+        STRATEGY_VERSION = strategy_version
+
+
+def discover_run_names() -> List[str]:
+    if not SNAP_ROOT.exists():
+        return []
+    names = sorted(
+        d.name
+        for d in SNAP_ROOT.iterdir()
+        if d.is_dir() and d.name.startswith("run_")
+    )
+    return names
 
 
 @dataclass
@@ -1019,11 +1046,11 @@ def build_hypotheses(report: Dict[str, Any]) -> List[Dict[str, Any]]:
                 f"{(bq.get('pct_dyn_hard_within_30d') or 0)*100:.1f}%. "
                 f"Survive +20d mean {(bq.get('mean_ret20_if_survive') or 0)*100:.1f}% vs "
                 f"stopped-soon {(bq.get('mean_ret20_if_hard_soon') or 0)*100:.1f}% "
-                f"(v1.13.5 combined Top20 + median ACCUM budget context)."
+                f"(observational batch; strategy_context={STRATEGY_VERSION})."
             ),
             "evidence": bq,
             "risk": "Stricter entry may lag early momentum in strong bulls.",
-            "next_verify": "Harness entry gates vs 30d hard-stop rate",
+            "next_verify": "Harness entry rules vs 30d hard-stop rate (S0 = gate_none)",
         }
     )
 
@@ -1126,23 +1153,39 @@ def build_hypotheses(report: Dict[str, Any]) -> List[Dict[str, Any]]:
 def build_cross_run_backlog(
     integrity: Dict[str, Any], runs: Dict[str, Any]
 ) -> List[Dict[str, Any]]:
-    """Ranked backlog for chat + canvas (primary = run_2)."""
-    r2 = runs.get("run_2") or {}
+    """Ranked backlog across runs (primary = worst VALID excess when set by main)."""
     backlog: List[Dict[str, Any]] = []
 
-    backlog.append(
-        {
-            "priority": 0,
-            "title": "run_1 FX/회계 무효 표본 격리",
-            "impact": "critical",
-            "actionable": True,
-            "detail": integrity.get("run_1", {}).get("reason"),
-            "note": "CSV +38464%는 알파가 아님. 개선 실험에 쓰지 말 것.",
-        }
-    )
+    for run_name, integ in sorted(integrity.items()):
+        if integ.get("verdict") == "INVALID_ALPHA_SAMPLE":
+            backlog.append(
+                {
+                    "priority": 0,
+                    "title": f"{run_name} INVALID — exclude from alpha",
+                    "impact": "critical",
+                    "actionable": True,
+                    "detail": integ.get("reason"),
+                    "note": "Do not tune strategy on this run.",
+                    "run": run_name,
+                }
+            )
 
-    if r2.get("alpha_usable"):
-        for h in r2.get("hypotheses") or []:
+    usable = [
+        (n, r)
+        for n, r in runs.items()
+        if r.get("alpha_usable") and not r.get("partial")
+    ]
+    # Prefer primary pathology: worst CSV excess among usable
+    def _excess(item: Tuple[str, Dict[str, Any]]) -> float:
+        csv = item[1].get("csv") or {}
+        try:
+            return float(csv.get("total_return") or 0) - float(csv.get("voo_return") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    usable.sort(key=_excess)
+    for run_name, r in usable[:2]:
+        for h in r.get("hypotheses") or []:
             backlog.append(
                 {
                     "priority": 1 if h["impact"] == "high" else 2,
@@ -1152,34 +1195,75 @@ def build_cross_run_backlog(
                     and "oracle" not in (h.get("statement") or "").lower(),
                     "detail": h["statement"],
                     "next_verify": h.get("next_verify"),
-                    "run": "run_2",
+                    "run": run_name,
                 }
             )
 
-    r3 = runs.get("run_3") or {}
-    if r3.get("available"):
-        backlog.append(
-            {
-                "priority": 3,
-                "title": "run_3 부분구간 교차확인만",
-                "impact": "low",
-                "actionable": False,
-                "detail": (
-                    f"partial {r3.get('date_start')}→{r3.get('date_end')}; "
-                    f"snaps={r3.get('snapshot_days')}"
-                ),
-                "note": "중단분 — 알파 결론의 주표본이 아님",
-            }
-        )
+    for run_name, r in runs.items():
+        if r.get("partial"):
+            backlog.append(
+                {
+                    "priority": 3,
+                    "title": f"{run_name} partial — cross-check only",
+                    "impact": "low",
+                    "actionable": False,
+                    "detail": (
+                        f"partial {r.get('date_start')}→{r.get('date_end')}; "
+                        f"snaps={r.get('snapshot_days')}"
+                    ),
+                    "note": "Excluded from score sample",
+                    "run": run_name,
+                }
+            )
     return backlog
 
 
-def main() -> int:
+def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="Offline MC snapshot alpha analysis")
+    p.add_argument("--sim-id", default=SIM_ID, help="logs/snapshots/<sim-id>/")
+    p.add_argument(
+        "--strategy-version",
+        default=None,
+        help="Context label stored in report (default: keep module STRATEGY_VERSION)",
+    )
+    p.add_argument(
+        "--out",
+        default=None,
+        help="Output JSON path (default: logs/analysis/alpha_analysis_<sim>.json)",
+    )
+    p.add_argument(
+        "--shallow",
+        action="store_true",
+        help="Skip deep FMS/worst-day work even on VALID runs",
+    )
+    p.add_argument(
+        "--exclude-run",
+        action="append",
+        default=[],
+        help="Run name to mark partial/exclude from primary (repeatable), e.g. run_6",
+    )
+    return p.parse_args(argv)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    args = parse_args(argv)
+    out_path = Path(args.out) if args.out else None
+    configure(
+        args.sim_id,
+        strategy_version=args.strategy_version,
+        out_json=out_path,
+    )
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     prices = PriceCache(ROOT / "data")
     prices.load_fx()
 
-    print(f"SIM_ID={SIM_ID} strategy_context={STRATEGY_VERSION}")
+    run_names = discover_run_names()
+    if not run_names:
+        print(f"No runs under {SNAP_ROOT}")
+        return 1
+
+    exclude = set(args.exclude_run)
+    print(f"SIM_ID={SIM_ID} strategy_context={STRATEGY_VERSION} runs={run_names}")
     csv_all = csv_rows_for_sim()
     csv_by_run: Dict[str, Dict[str, Any]] = {}
     for row in csv_all:
@@ -1189,10 +1273,11 @@ def main() -> int:
 
     integrity_map: Dict[str, Any] = {}
     runs_out: Dict[str, Any] = {}
+    rows_cache: Dict[str, List[Dict[str, Any]]] = {}
 
-    # Phase 0 — integrity for all runs
-    for run_name in ("run_1", "run_2", "run_3"):
+    for run_name in run_names:
         rows = load_run_snapshots(run_name)
+        rows_cache[run_name] = rows
         integrity_map[run_name] = integrity_scan_run(run_name, rows)
         print(
             f"Integrity {run_name}: {integrity_map[run_name]['verdict']} "
@@ -1200,57 +1285,61 @@ def main() -> int:
             f"max_eq={integrity_map[run_name]['max_equity']:.3e})"
         )
 
-    # Phase 1/2 — deep on valid primary (run_2), light on run_1 invalid, partial run_3
-    rows1 = load_run_snapshots("run_1")
-    runs_out["run_1"] = analyze_run(
-        "run_1",
-        rows1,
-        prices,
-        deep=False,
-        integrity=integrity_map["run_1"],
-        csv_meta=csv_by_run.get("run_1"),
-        partial=False,
-    )
+    valid_names = [
+        n
+        for n in run_names
+        if integrity_map[n]["verdict"] == "VALID_ALPHA_SAMPLE" and n not in exclude
+    ]
+    primary = valid_names[0] if valid_names else None
+    # Prefer the VALID run with worst CSV excess vs VOO as primary pathology focus.
+    if valid_names and csv_by_run:
+        scored: List[Tuple[float, str]] = []
+        for n in valid_names:
+            meta = csv_by_run.get(n) or {}
+            try:
+                tr = float(meta.get("total_return") or 0)
+                vr = float(meta.get("voo_return") or 0)
+                scored.append((tr - vr, n))
+            except (TypeError, ValueError):
+                scored.append((0.0, n))
+        scored.sort(key=lambda x: x[0])
+        primary = scored[0][1]
 
-    rows2 = load_run_snapshots("run_2")
-    runs_out["run_2"] = analyze_run(
-        "run_2",
-        rows2,
-        prices,
-        deep=True,
-        integrity=integrity_map["run_2"],
-        csv_meta=csv_by_run.get("run_2"),
-        partial=False,
-    )
-
-    rows3 = load_run_snapshots("run_3")
-    # Prefer snapshots; if empty, fall back to state history for this sim
-    meta, hist = load_state()
-    if not rows3 and hist:
-        rows3 = hist
-    runs_out["run_3"] = analyze_run(
-        "run_3",
-        rows3,
-        prices,
-        deep=False,
-        integrity=integrity_map["run_3"],
-        csv_meta=csv_by_run.get("run_3") or {"metadata": meta},
-        partial=True,
-    )
+    meta_state, hist_state = load_state()
+    for run_name in run_names:
+        rows = rows_cache[run_name]
+        partial = run_name in exclude
+        if not rows and run_name in exclude and hist_state:
+            rows = hist_state
+        usable = integrity_map[run_name]["verdict"] == "VALID_ALPHA_SAMPLE"
+        deep = (not args.shallow) and usable and not partial
+        runs_out[run_name] = analyze_run(
+            run_name,
+            rows,
+            prices,
+            deep=deep,
+            integrity=integrity_map[run_name],
+            csv_meta=csv_by_run.get(run_name)
+            or ({"metadata": meta_state} if partial else None),
+            partial=partial,
+        )
 
     report: Dict[str, Any] = {
         "generated_at": pd.Timestamp.now(tz="Asia/Seoul").isoformat(),
         "simulation_id": SIM_ID,
         "strategy_version_context": STRATEGY_VERSION,
-        "primary_alpha_run": "run_2",
+        "primary_alpha_run": primary,
+        "valid_runs": valid_names,
+        "excluded_runs": sorted(exclude),
         "integrity": integrity_map,
         "runs": runs_out,
         "backlog": build_cross_run_backlog(integrity_map, runs_out),
         "notes": [
             "Hypotheses use event + forward price paths only.",
             "Premature-stop / early-bounce what-ifs are look-ahead diagnostics, not actionable filters.",
-            "run_1 INVALID: FX=1.0 / equity blow-up — exclude from alpha conclusions.",
+            "INVALID_ALPHA_SAMPLE runs are excluded from alpha conclusions.",
             "Benchmark = snapshot benchmark_price (VOO Close).",
+            "Reset framing: do not attribute outcomes to entry_gate without a dedicated S0 A/B.",
         ],
     }
 
@@ -1258,10 +1347,11 @@ def main() -> int:
         json.dump(report, fh, ensure_ascii=False, indent=2, default=str)
     print(f"Wrote {OUT_JSON}")
 
-    print("\n=== PRIMARY (run_2) HYPOTHESES ===")
-    for h in (runs_out.get("run_2") or {}).get("hypotheses") or []:
-        print(f"[{h['impact']}/{h['confidence']}] {h['id']}")
-        print(f"  {h['statement'][:220]}...")
+    if primary:
+        print(f"\n=== PRIMARY ({primary}) HYPOTHESES ===")
+        for h in (runs_out.get(primary) or {}).get("hypotheses") or []:
+            print(f"[{h['impact']}/{h['confidence']}] {h['id']}")
+            print(f"  {h['statement'][:220]}...")
     return 0
 
 

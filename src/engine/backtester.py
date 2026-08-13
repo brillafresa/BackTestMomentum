@@ -34,7 +34,11 @@ class Backtester:
                  fms_params: Optional[Dict[str, float]] = None,
                  fms_session_id: Optional[str] = None,
                  fms_formula_id: Optional[str] = None,
-                 entry_gate: Optional[EntryGateConfig] = None):
+                 entry_gate: Optional[EntryGateConfig] = None,
+                 new_entry_rank_limit: Optional[int] = None,
+                 bottom_bucket_krw: Optional[float] = None,
+                 entry_cooldown_days: Optional[int] = None,
+                 write_snapshots: bool = True):
         
         self.start_date = start_date
         self.end_date = end_date
@@ -53,6 +57,14 @@ class Backtester:
         self.entry_gate = (
             entry_gate if entry_gate is not None else EntryGateConfig.production()
         )
+        self.new_entry_rank_limit = new_entry_rank_limit
+        self.bottom_bucket_krw = (
+            100_000.0 if bottom_bucket_krw is None else float(bottom_bucket_krw)
+        )
+        self.entry_cooldown_days = (
+            0 if entry_cooldown_days is None else int(entry_cooldown_days)
+        )
+        self.write_snapshots_enabled = bool(write_snapshots)
         self._fms_meta = {
             **fingerprint_metadata(
                 fms_params,
@@ -60,6 +72,13 @@ class Backtester:
                 formula_id=fms_formula_id or PRODUCTION_FORMULA_ID,
             ),
             **self.entry_gate.to_meta(),
+            "new_entry_rank_limit": (
+                int(new_entry_rank_limit)
+                if new_entry_rank_limit is not None
+                else StrategyEngine.NEW_ENTRY_RANK_LIMIT
+            ),
+            "bottom_bucket_krw": self.bottom_bucket_krw,
+            "entry_cooldown_days": self.entry_cooldown_days,
         }
 
         self._fx_usdkrw = fx_usdkrw
@@ -78,7 +97,12 @@ class Backtester:
         
         # Logic Components
         self.universe_sim = UniverseSimulator(storage)
-        self.strategy = StrategyEngine(entry_gate=self.entry_gate)
+        self.strategy = StrategyEngine(
+            entry_gate=self.entry_gate,
+            new_entry_rank_limit=self.new_entry_rank_limit,
+            bottom_bucket_krw=self.bottom_bucket_krw,
+            entry_cooldown_days=self.entry_cooldown_days,
+        )
         
         # Loader for master symbol list
         self.master_list = [] 
@@ -164,7 +188,8 @@ class Backtester:
         self._fx_usdkrw, self._fx_jpykrw, self._fx_hkdkrw = fx_usdkrw, fx_jpykrw, fx_hkdkrw
 
         for i, date in enumerate(dates):
-            logger.info(f"Processing {date.date()}...")
+            if i % 20 == 0:
+                logger.info(f"Processing {date.date()}...")
             self.reset_daily_events()
 
             # 0. Fill orders decided on prior sessions at today's open (before marking T)
@@ -175,7 +200,8 @@ class Backtester:
                 self.record_state(date, self._data_map_asof(date))
                 self.write_simulation_state(date)
                 if any(self.daily_events.values()):
-                    self.write_snapshot(date)
+                    if self.write_snapshots_enabled:
+                        self.write_snapshot(date)
                 current_equity = self.history[-1]['equity']
                 return_pct = (current_equity - self.capital) / self.capital * 100
                 logger.info(f"[{date.date()}] Equity: {current_equity:,.0f} KRW | Return: {return_pct:.2f}%")
@@ -257,11 +283,13 @@ class Backtester:
             self.write_simulation_state(date)
             
             if any(self.daily_events.values()):
-                self.write_snapshot(date)
+                if self.write_snapshots_enabled:
+                    self.write_snapshot(date)
             
             current_equity = self.history[-1]['equity']
             return_pct = (current_equity - self.capital) / self.capital * 100
-            logger.info(f"[{date.date()}] Equity: {current_equity:,.0f} KRW | Return: {return_pct:.2f}%")
+            if i % 20 == 0 or i == len(dates) - 2:
+                logger.info(f"[{date.date()}] Equity: {current_equity:,.0f} KRW | Return: {return_pct:.2f}%")
 
     def _data_map_asof(self, date: pd.Timestamp, extra: Optional[set] = None) -> Dict[str, pd.DataFrame]:
         tickers = set(self.positions.keys())
