@@ -21,7 +21,6 @@ from src.data.storage import StorageManager  # noqa: E402
 from src.engine.backtester import Backtester  # noqa: E402
 from src.logic.entry_gate import (  # noqa: E402
     EntryGateConfig,
-    GATE_NONE,
     resolve_gate_params,
 )
 from src.logic.fms_lab.session import BudgetExceeded, LAB_DIR, LabSession  # noqa: E402
@@ -58,10 +57,14 @@ def _master_list(*, aligned: bool, ticker_limit: int, fixtures: bool) -> list:
         if p.exists():
             tickers.extend(pd.read_csv(p).iloc[:, 0].astype(str).tolist())
     tickers = list(dict.fromkeys(tickers))
+    # Always keep production seed names in the gate universe when present.
+    seeds = ["VOO", "QQQ", "IAU", "102110.KS"]
+    head = [t for t in seeds if t in tickers]
+    rest = [t for t in tickers if t not in head]
     if not aligned:
-        # Legacy FMS-lab head truncation
-        return tickers[: min(150, ticker_limit)]
-    return tickers[:ticker_limit]
+        # Legacy FMS-lab head truncation (after seeds)
+        return (head + rest)[: min(150, ticker_limit)]
+    return (head + rest)[:ticker_limit]
 
 
 def run_gate_bt(
@@ -94,13 +97,13 @@ def run_gate_bt(
         ticker_limit=ticker_limit,
         fixtures=fixtures,
     )
-    gid = entry_gate_id or GATE_NONE
-    gate = EntryGateConfig(
-        gate_id=gid,
-        params=resolve_gate_params(gid, entry_gate_params)
-        if gid != GATE_NONE
-        else {},
-    )
+    if entry_gate_id is None:
+        gate = EntryGateConfig.production()
+    else:
+        gate = EntryGateConfig(
+            gate_id=entry_gate_id,
+            params=resolve_gate_params(entry_gate_id, entry_gate_params),
+        )
 
     log_dir.mkdir(parents=True, exist_ok=True)
     use_params = _resolve_params(params, formula_id)
@@ -114,7 +117,8 @@ def run_gate_bt(
         fms_session_id=session.session_id,
         fms_formula_id=formula_id,
         entry_gate=gate,
-        seed_symbols=["VOO", "QQQ"] if "VOO" in master else master[:2],
+        seed_symbols=["VOO", "QQQ", "IAU", "102110.KS"],
+        write_snapshots=False,
     )
     bt.log_dir = str(log_dir)
     bt.snapshot_dir = str(Path(bt.log_dir) / "snapshots")

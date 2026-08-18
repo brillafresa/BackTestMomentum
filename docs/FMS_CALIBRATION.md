@@ -2,7 +2,7 @@
 
 SSOT for FMS quality tuning in **BackTestMomentum**. Strategy entry/exit/budget rules stay frozen during L1–L3 FMS work. **Momentum upstream repo sources must never be edited in this epic** — only `exports/fms_handoff/` packages are produced for a later Momentum-side session.
 
-Related code: `src/logic/fms_features.py`, `src/logic/analysis.py`, `src/logic/fms_fingerprint.py`, `src/logic/fms_lab/`, `scripts/calibrate_fms_l1.py`, `scripts/purge_obsolete_backtests.py`.
+Related code: `src/logic/fms_features.py`, `src/logic/analysis.py`, `src/logic/fms_fingerprint.py`, `src/logic/fms_lab/`, `scripts/calibrate_fms_l1.py`, `scripts/fms_entry_autopsy.py`, `scripts/purge_obsolete_backtests.py`.
 
 ---
 
@@ -16,7 +16,7 @@ Related code: `src/logic/fms_features.py`, `src/logic/analysis.py`, `src/logic/f
 
 Do **not** retune `PRODUCTION_ALIVE_PULLBACK_PARAMS` in place. Promote winners as a new `fms_session_id` + versioned constants.
 
-Current production baseline: `alive_pullback_v5` / session `cal_fms_20260730_190637`. This epic optimizes **Rank IC / Top20 forward excess + frozen-strategy entry quality**, not the prior MC objective.
+Current production baseline: `alive_pullback_v5` / session `cal_fms_20260730_190637`. This epic optimizes **Rank IC / Top20 forward excess + frozen-strategy entry quality**, not the prior MC objective. **Live vs lab checklist:** [`docs/PRODUCTION_BASELINE.md`](PRODUCTION_BASELINE.md).
 
 ---
 
@@ -130,11 +130,14 @@ Hard ban: open/edit/commit/test/cache-clear inside any Momentum checkout during 
 ## 9. Commands (BackTestMomentum root)
 
 ```text
-python -m pytest tests/test_fms_alive_pullback.py tests/test_fms_params_inject.py tests/test_fms_lab_smoke.py -q
+python -m pytest tests/test_fms_alive_pullback.py tests/test_fms_params_inject.py tests/test_fms_lab_smoke.py tests/test_fms_entry_autopsy.py -q
 python scripts/purge_obsolete_backtests.py
 python scripts/fms_lab_baseline.py
+python scripts/fms_entry_autopsy.py --help
 python scripts/calibrate_fms_l1.py --help
 python scripts/fms_lab_strategy_gate.py --help
 ```
+
+Live production checklist (what is actually shipped): [`docs/PRODUCTION_BASELINE.md`](PRODUCTION_BASELINE.md).
 
 See also `HARNESS_RULES.md` and `.cursorrules`.

@@ -11,7 +11,7 @@ from src.logic.strategy import StrategyEngine, Position, Order, SignalType, Posi
 from src.logic.currency import fx_rate_to_krw, has_bar_on, local_to_krw
 from src.logic.fms_fingerprint import fingerprint_metadata
 from src.logic.fms_features import PRODUCTION_FORMULA_ID
-from src.logic.entry_gate import EntryGateConfig, GATE_NONE
+from src.logic.entry_gate import EntryGateConfig
 from src.data.storage import StorageManager
 from src.data.fx_loader import load_fx_for_fms
 
@@ -35,9 +35,6 @@ class Backtester:
                  fms_session_id: Optional[str] = None,
                  fms_formula_id: Optional[str] = None,
                  entry_gate: Optional[EntryGateConfig] = None,
-                 new_entry_rank_limit: Optional[int] = None,
-                 bottom_bucket_krw: Optional[float] = None,
-                 entry_cooldown_days: Optional[int] = None,
                  write_snapshots: bool = True):
         
         self.start_date = start_date
@@ -57,13 +54,6 @@ class Backtester:
         self.entry_gate = (
             entry_gate if entry_gate is not None else EntryGateConfig.production()
         )
-        self.new_entry_rank_limit = new_entry_rank_limit
-        self.bottom_bucket_krw = (
-            100_000.0 if bottom_bucket_krw is None else float(bottom_bucket_krw)
-        )
-        self.entry_cooldown_days = (
-            0 if entry_cooldown_days is None else int(entry_cooldown_days)
-        )
         self.write_snapshots_enabled = bool(write_snapshots)
         self._fms_meta = {
             **fingerprint_metadata(
@@ -72,13 +62,6 @@ class Backtester:
                 formula_id=fms_formula_id or PRODUCTION_FORMULA_ID,
             ),
             **self.entry_gate.to_meta(),
-            "new_entry_rank_limit": (
-                int(new_entry_rank_limit)
-                if new_entry_rank_limit is not None
-                else StrategyEngine.NEW_ENTRY_RANK_LIMIT
-            ),
-            "bottom_bucket_krw": self.bottom_bucket_krw,
-            "entry_cooldown_days": self.entry_cooldown_days,
         }
 
         self._fx_usdkrw = fx_usdkrw
@@ -97,12 +80,7 @@ class Backtester:
         
         # Logic Components
         self.universe_sim = UniverseSimulator(storage)
-        self.strategy = StrategyEngine(
-            entry_gate=self.entry_gate,
-            new_entry_rank_limit=self.new_entry_rank_limit,
-            bottom_bucket_krw=self.bottom_bucket_krw,
-            entry_cooldown_days=self.entry_cooldown_days,
-        )
+        self.strategy = StrategyEngine(entry_gate=self.entry_gate)
         
         # Loader for master symbol list
         self.master_list = [] 

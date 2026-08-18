@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Removed
+- **Strategy Reset R1–R3 injectables** (`new_entry_rank_limit`, `bottom_bucket_krw`, `entry_cooldown_days`) and their stress scripts/tests after shortlist reject. Production remains Top20 / 100k bottom ACCUM / no cool-down.
+
+### Added
+- **`docs/PRODUCTION_BASELINE.md`**: live vs lab checklist (FMS L1/L2 NO-GO recorded; no production promote).
+- **Entry autopsy** (`scripts/fms_entry_autopsy.py` + harness): hard≤30d vs survivor feature deltas → optional soft priors for L1 sampling.
+
+### Changed
+- **FMS lab strategy gate**: default entry gate is production `gate_vol_cap` (was `gate_none`); seeds VOO/QQQ/IAU/102110.KS; Gate BT snapshots off by default.
+
 ## [v1.13.6] - 2026-08-12
 
 ### Added

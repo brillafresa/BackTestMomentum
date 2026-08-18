@@ -53,31 +53,19 @@ class Order:
 
 class StrategyEngine:
     # Combined-rank gate: candidate must be ≤ this FMS rank among
-    # (ACCUMULATING ∪ same-day admits ∪ candidate). S0 default = 20.
+    # (ACCUMULATING ∪ same-day admits ∪ candidate).
     NEW_ENTRY_RANK_LIMIT = 20
 
     def __init__(
         self,
         max_positions: int = 100,
         entry_gate: Optional[EntryGateConfig] = None,
-        new_entry_rank_limit: Optional[int] = None,
-        bottom_bucket_krw: float = 100_000.0,
-        entry_cooldown_days: int = 0,
     ):
         self.max_positions = max_positions
-        # None → production EQ gate; pass EntryGateConfig(GATE_NONE) for S0 / reset.
+        # None → production EQ gate; pass EntryGateConfig(GATE_NONE) to disable.
         self.entry_gate = (
             entry_gate if entry_gate is not None else EntryGateConfig.production()
         )
-        self.new_entry_rank_limit = (
-            int(new_entry_rank_limit)
-            if new_entry_rank_limit is not None
-            else int(self.NEW_ENTRY_RANK_LIMIT)
-        )
-        # R2: daily KRW for below-median ACCUM (S0=100_000; pause=0).
-        self.bottom_bucket_krw = float(bottom_bucket_krw)
-        # R3: after first fill, skip further daily buys for this many calendar days.
-        self.entry_cooldown_days = max(0, int(entry_cooldown_days))
     
     def calculate_ema(self, prices: pd.Series, span: int) -> float:
         if len(prices) < span:
@@ -184,21 +172,7 @@ class StrategyEngine:
         median = float(np.median(vals))
         if fms_val >= median:
             return 200_000.0
-        return float(self.bottom_bucket_krw)
-
-    def _in_entry_cooldown(
-        self, position: Position, date: pd.Timestamp
-    ) -> bool:
-        """True if position still within R3 cool-down after first buy lot."""
-        if self.entry_cooldown_days <= 0:
-            return False
-        if not position.lots:
-            return False
-        first = position.lots[0].date
-        if first is None:
-            return False
-        age = (pd.Timestamp(date) - pd.Timestamp(first)).days
-        return age < self.entry_cooldown_days
+        return 100_000.0
 
     def _fx(
         self,
@@ -355,7 +329,7 @@ class StrategyEngine:
                     rank += 1
                 else:
                     break
-            if rank > self.new_entry_rank_limit:
+            if rank > self.NEW_ENTRY_RANK_LIMIT:
                 continue
 
             # Entry survival gate (Score B): after Top20, before price-cap.
@@ -478,8 +452,6 @@ class StrategyEngine:
                      p.newly_liquidating = True
                 
                 if p.status == PositionStatus.ACCUMULATING:
-                    if self._in_entry_cooldown(p, date):
-                        continue
                     accum_now = {
                         t
                         for t, pos in positions.items()

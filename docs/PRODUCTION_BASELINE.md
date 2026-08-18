@@ -1,0 +1,41 @@
+# Production baseline (what is actually applied)
+
+**Last confirmed:** 2026-08-18 (after Strategy Reset R1–R3 reject + FMS L1/L2 NO-GO; Reset injectables removed from code).
+
+This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab sessions under `logs/fms_lab/` are **experiments only** until Gate E promote.
+
+## Applied in production code (BackTestMomentum)
+
+| Axis | Value | SSOT |
+|------|--------|------|
+| App version | `v1.13.6` | [`src/metadata.py`](../src/metadata.py) |
+| FMS formula | `alive_pullback_v5` | [`src/logic/fms_features.py`](../src/logic/fms_features.py) `PRODUCTION_FORMULA_ID` |
+| FMS params session | `cal_fms_20260730_190637` | same file `PRODUCTION_SESSION_ID` / `PRODUCTION_ALIVE_PULLBACK_PARAMS` |
+| New-entry rank | Top **20** (combined ACCUM ∪ admits ∪ candidate) | [`src/logic/strategy.py`](../src/logic/strategy.py) `NEW_ENTRY_RANK_LIMIT` |
+| Daily ACCUM budgets | 300k / 200k / **100k** KRW | strategy `_get_target_value` |
+| Entry cool-down | **off** (0) | no injectable; removed with R3 reject |
+| Entry gate (Score B) | **`gate_vol_cap`** (`Vol20_Ann > 0.45` skip new admits) | [`src/logic/entry_gate.py`](../src/logic/entry_gate.py) `EntryGateConfig.production()` |
+| Stops / Priority-2 / trailing | as in STRATEGY_DESCRIPTION | unchanged by Reset/L1 |
+
+Strategy narrative (Korean): [`STRATEGY_DESCRIPTION.md`](../STRATEGY_DESCRIPTION.md).  
+FMS lab protocol: [`docs/FMS_CALIBRATION.md`](FMS_CALIBRATION.md).  
+EQ gate protocol: [`docs/ENTRY_QUALITY_EXHAUSTIVE.md`](ENTRY_QUALITY_EXHAUSTIVE.md).
+
+## Explicitly NOT applied (experiments rejected / not promoted)
+
+| Experiment | What it tried | Status |
+|------------|---------------|--------|
+| Reset **R1** Top20→Top10 | injectable `new_entry_rank_limit` | **Rejected** — code removed |
+| Reset **R2** bottom ACCUM→0 | injectable `bottom_bucket_krw` | **Rejected** — code removed |
+| Reset **R3** 3d cool-down | injectable `entry_cooldown_days` | **Rejected** — code removed |
+| FMS **L1** `l1_entry_surv_20260818` weight search | candidate `d247ddd98becca17` etc. | **NO-GO production** — params **not** written into `PRODUCTION_*`; see `logs/fms_lab/l1_entry_surv_20260818/RETROSPECTIVE.md` |
+| FMS **L2** `l2_entry_surv_20260818` formula hyps | `mid_damp` / `grind_downside` / `decouple_alive` | **NO-GO production** — val OK, **holdout fail**; see `logs/fms_lab/l2_entry_surv_20260818/RETROSPECTIVE.md` |
+| Observational MC `20260812_224919` | gated pathology sample | **Not** S0 performance baseline |
+
+## How to verify quickly
+
+```text
+python -c "from src.logic.fms_features import PRODUCTION_FORMULA_ID, PRODUCTION_SESSION_ID; from src.logic.entry_gate import EntryGateConfig; from src.logic.strategy import StrategyEngine; g=EntryGateConfig.production(); print(PRODUCTION_FORMULA_ID, PRODUCTION_SESSION_ID, g.gate_id, StrategyEngine.NEW_ENTRY_RANK_LIMIT)"
+```
+
+Expected: `alive_pullback_v5` · `cal_fms_20260730_190637` · `gate_vol_cap` · `20`.
