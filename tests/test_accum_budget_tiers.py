@@ -1,11 +1,30 @@
 """
 Harness: daily accumulation budget tiers by Naive Kelly.
 
-Naive Kelly = mean(last 20 daily returns) / var(last 20 daily returns).
+Purpose
+-------
+Prove that ``StrategyEngine._get_target_value`` sizes ACCUM buys by
+Naive Kelly (μ/σ² of last 20 daily Close returns), not by FMS.
+FMS admit / rescue / cash buy-priority are out of scope here.
 
+How to run
+----------
+From repo root (no network / no DataFetcher)::
+
+    python -m pytest tests/test_accum_budget_tiers.py -q
+
+Full isolation suite::
+
+    python -m pytest tests/ -q
+
+Contract
+--------
 - Universe Naive-Kelly rank 1..10 → 300,000 KRW
 - Else, among ACCUMULATING cohort (include ticker): Kelly >= median → 200,000
 - Else (bottom half / invalid Kelly) → 100,000
+
+Mock OHLCV is built in-process (synthetic Close paths); shared fixtures under
+``tests/fixtures/`` are not required for these unit cases.
 """
 
 from __future__ import annotations

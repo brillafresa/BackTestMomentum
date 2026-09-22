@@ -40,8 +40,8 @@ python -c "from src.logic.fms_features import PRODUCTION_FORMULA_ID, PRODUCTION_
 
 Expected: `alive_pullback_v5` · `cal_fms_20260730_190637` · `gate_vol_cap` · `20`.
 
-Budget tiers (Naive Kelly):
+Budget tiers (Naive Kelly μ₂₀/σ²₂₀ → 300k / 200k / 100k):
 
 ```text
-python -c "from src.logic.naive_kelly import naive_kelly_from_close; import pandas as pd; print('ok', naive_kelly_from_close)"
+python -m pytest tests/test_accum_budget_tiers.py -q
 ```

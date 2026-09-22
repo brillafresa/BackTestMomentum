@@ -9,11 +9,11 @@ All business logic must be verifiable **without** live market data or external A
 
 | Layer | Examples | Isolation requirement |
 |-------|----------|------------------------|
-| Logic | `src/logic/strategy.py`, `src/logic/analysis.py`, `src/logic/universe.py` | Pure inputs: Mock OHLCV / FMS frames / positions. No `DataFetcher`. |
+| Logic | `src/logic/strategy.py`, `src/logic/naive_kelly.py`, `src/logic/analysis.py`, `src/logic/universe.py`, `src/logic/entry_gate.py` | Pure inputs: Mock OHLCV / FMS frames / positions. No `DataFetcher`. |
 | Engine | `src/engine/backtester.py`, `src/engine/monte_carlo.py` | Inject Mock `StorageManager` (or in-memory store) + Mock FX. No yfinance. |
 | Data I/O | `src/data/fetcher.py`, live `load_fx_for_fms()`, remote universe builds | **Out of harness scope.** Integration only after logic/engine pass harness. |
 
-**Hard rule:** A change to strategy, FMS, universe filtering, or the day-by-day backtester loop is incomplete until a harness run proves the behavior with isolated Mock data.
+**Hard rule:** A change to strategy (incl. ACCUM budget tiers), FMS, universe filtering, entry gate, or the day-by-day backtester loop is incomplete until a harness run proves the behavior with isolated Mock data.
 
 ## 2. Harness-Before-Code
 
@@ -60,6 +60,9 @@ python scripts/run_harness_smoke.py
 
 # Pytest isolation suite
 python -m pytest tests/ -q
+
+# Targeted: Naive Kelly ACCUM budget tiers (v1.13.7+)
+python -m pytest tests/test_accum_budget_tiers.py -q
 ```
 
 ## 6. Definition of Done

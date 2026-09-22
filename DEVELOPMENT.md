@@ -12,8 +12,32 @@ Authoritative project rules for tools and AI: **`.cursorrules`**. Verification p
 - **Strategy detail (Korean)**: `STRATEGY_DESCRIPTION.md`.
 - **Open work / bugs**: `TODO.md`, `BUG_REPORTS.md` (short indices; prefer the repo issue tracker for real work).
 
-## Commit scope (post-lab cleanup; production unchanged)
+## Production vs harness boundary
 
-**Include:** Reset injectable removal (`strategy` / `backtester`), delete Reset stress scripts/tests, `docs/PRODUCTION_BASELINE.md`, FMS lab gate default (`gate_vol_cap`), entry autopsy script + harness, doc pointers (`DEVELOPMENT`, `FMS_CALIBRATION`, `CHANGELOG` Unreleased).
+| Surface | Path | Must not import |
+|---------|------|-----------------|
+| CLI sim | `src/main.py`, `run_simulation.bat`, `run_full_simulation.bat` | `tests.*`, `scripts.setup_mock_*` |
+| Dashboard | `src/dashboard/app.py`, `run_dashboard.bat` | Mock fixtures / harness helpers |
+| Logic/engine | `src/logic/*`, `src/engine/*` | `DataFetcher` hard-wired; harness injects storage/FX |
+| Isolation harness | `tests/`, `tests/harness/`, `scripts/setup_mock_universe.py`, `scripts/run_harness_smoke.py` | Live yfinance (hard rule) |
 
-**Exclude (gitignored / local-only):** `logs/fms_lab/**` (keep thin retrospectives locally; never commit), `logs/observe_*`, snapshots, parquet caches, MC CSV dumps, one-shot session runners. Keep only `logs/README.md` in git.
+There is **no** `run_scan_batch.py` in this repo; production batch entrypoints are the `.bat` files above.
+
+## Harness inventory (strategy / FMS / quant)
+
+| Area | What it protects | How to verify |
+|------|------------------|---------------|
+| ACCUM budget tiers (Naive Kelly) | `_get_target_value` μ₂₀/σ²₂₀ → 300k/200k/100k; FMS unused for tiers | `pytest tests/test_accum_budget_tiers.py -q` |
+| New-entry Top20 + entry gate | Combined FMS rank + `gate_vol_cap` | `test_new_entry_top20.py`, `test_entry_gate.py`, `test_strategy_entry_gate.py` |
+| Doc parity / FX / holidays | Trailing, rescue, liquidation slices, T+1 | `test_strategy_doc_parity.py`, `test_backtest_validity.py` |
+| FMS v5 `alive_pullback` | Frozen params, golden, reference-invariance | `test_fms_alive_pullback.py`, `test_fms_params_inject.py` |
+| FMS lab / L2–L3 formulas | Session budgets, panel smoke, formula finite scores | `test_fms_lab_smoke.py`, `test_fms_l2_formulas.py`, `test_fms_l3_formulas.py` |
+| Entry autopsy | Hard≤30d vs survivor feature deltas | `test_fms_entry_autopsy.py` + `scripts/fms_entry_autopsy.py` |
+| Universe / HK / as-of | Screens, native calendar, FX scale | `test_universe_isolation.py`, `test_hk_and_native_asof.py`, `test_momentum_parity_audit.py` |
+| E2E smoke (mock) | Mini backtest without API | `scripts/setup_mock_universe.py` then `scripts/run_harness_smoke.py` |
+
+**2026-09-22 (v1.13.7):** Switched daily ACCUM **budget ranking** from FMS to Naive Kelly (`src/logic/naive_kelly.py`). Verified with rewritten `tests/test_accum_budget_tiers.py` (synthetic Close paths: top-10 / cohort median / invalid→100k / FMS-independence) plus full `pytest tests/` and harness smoke. FMS formula and FMS uses (admit, rescue, buy priority) unchanged — see `docs/PRODUCTION_BASELINE.md`.
+
+## Local-only artifacts (do not commit)
+
+`logs/fms_lab/**`, `logs/observe_*`, snapshots, parquet under `data/`, MC CSV dumps, one-shot lab runners. Keep only `logs/README.md` in git.

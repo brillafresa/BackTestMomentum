@@ -7,7 +7,8 @@ A sophisticated backtesting system simulating a "Daily Installment Buying & Sell
 
 ## Overview
 This system backtests a momentum “daily installment” style strategy. **Highlights** (see `CHANGELOG.md` for versions):
-*   **FMS Logic v3**: Highly advanced nonlinear momentum scoring assessing robust trend strength, geometrical formations (EMA shape/curvature), and conditional downside penalties. Includes KOSPI & KOSDAQ alongside US markets.
+*   **Daily ACCUM budgets (v1.13.7+)**: Sized by **Naive Kelly** (20d return mean/variance), not FMS — amounts still 300k / 200k / 100k KRW. FMS remains Score A for entry rank / rescue / buy priority.
+*   **FMS Logic v5**: Nonlinear momentum scoring (`alive_pullback`); KOSPI/KOSDAQ/HK alongside US markets.
 *   **Improved Liquidation Logic**: Fixed massive sell-off bug and implemented **FIFO** accounting for positions.
 *   **Structured Logging**: Snapshots are now organized by `Simulation_ID/Run_ID` for better traceability.
 *   **Dynamic Universe Regeneration**: Reconstructs the investment universe historically based on Finviz-like filters (Price, Volume, SMA, etc.), including segmented Korean tracking.
@@ -23,19 +24,22 @@ This system backtests a momentum “daily installment” style strategy. **Highl
 
 ## Project Structure
 ```
+├── tests/              # Isolation harness (pytest) + fixtures/ + harness helpers
+├── scripts/            # Mock setup, harness smoke, FMS/EQ lab runners
 ├── data/               # Local cache for OHLCV data (Parquet), gitignored
 ├── logs/               # Runtime outputs (gitignored except logs/README.md)
 ├── src/                # Source code
 │   ├── data/           # Data fetching, storage, FX, US listing builder
-│   ├── logic/          # Strategy, universe, FMS
+│   ├── logic/          # Strategy, universe, FMS, naive_kelly, entry_gate
 │   ├── engine/         # Backtester and Monte Carlo runner
 │   ├── dashboard/      # Streamlit UI
 │   ├── metadata.py     # APP_VERSION (single source; sync badge + CHANGELOG when bumping)
 │   └── main.py         # CLI entry point
 ├── universe/           # Input CSV master lists
+├── HARNESS_RULES.md    # Verification-first policy (wins on conflict)
 ├── CHANGELOG.md
 ├── STRATEGY_DESCRIPTION.md
-├── DEVELOPMENT.md      # Workflow pointers (.cursorrules stays authoritative for rules)
+├── DEVELOPMENT.md      # Workflow pointers + harness inventory
 ├── TODO.md / BUG_REPORTS.md  # Short signposts; real work in issue tracker
 ├── requirements.txt
 ├── setup_env.bat

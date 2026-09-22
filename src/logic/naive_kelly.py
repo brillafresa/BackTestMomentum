@@ -1,10 +1,16 @@
 """Naive Kelly score for daily accumulation budget tiers.
 
-Definition (no risk-free rate, no cross-asset covariance):
+Production helper used by ``StrategyEngine._get_target_value`` only.
+Does not replace FMS (admit / rescue / buy priority still use FMS).
+
+Definition (no risk-free rate, no cross-asset covariance)::
 
     naive_kelly = mean(r_1..r_20) / var(r_1..r_20)
 
-where ``r_i`` are the last ``window`` daily simple returns from Close.
+where ``r_i`` are the last ``window`` daily simple returns from Close
+(20 trading days ≈ 1M convention shared with EMA20 / Vol20 / r1m lookbacks).
+
+Isolation harness: ``tests/test_accum_budget_tiers.py``.
 """
 
 from __future__ import annotations

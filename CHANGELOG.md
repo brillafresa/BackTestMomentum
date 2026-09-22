@@ -4,26 +4,27 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-### Removed
-- **Strategy Reset R1–R3 injectables** (`new_entry_rank_limit`, `bottom_bucket_krw`, `entry_cooldown_days`) and their stress scripts/tests after shortlist reject. Production remains Top20 / 100k bottom ACCUM / no cool-down.
-
-### Added
-- **`docs/PRODUCTION_BASELINE.md`**: live vs lab checklist (FMS L1/L2 NO-GO recorded; no production promote).
-- **Entry autopsy** (`scripts/fms_entry_autopsy.py` + harness): hard≤30d vs survivor feature deltas → optional soft priors for L1 sampling.
-
 ### Changed
-- **FMS lab strategy gate**: default entry gate is production `gate_vol_cap` (was `gate_none`); seeds VOO/QQQ/IAU/102110.KS; Gate BT snapshots off by default.
+- **Docs / harness sync**: `DEVELOPMENT.md` harness inventory + production boundary; `HARNESS_RULES.md` lists `naive_kelly` / entry-gate in logic layer; clearer run headers on `tests/test_accum_budget_tiers.py`.
 
 ## [v1.13.7] - 2026-09-22
 
 ### Changed
 - **Strategy (daily accumulation budget)**: Tier ranks use **Naive Kelly** `mean(r_{1..20}) / var(r_{1..20})` instead of FMS (amounts unchanged: universe top-10 → 300k; ACCUMULATING-cohort top half → 200k; bottom half / invalid → 100k). Entry admit and cash buy priority remain FMS.
-- **Docs / harness**: `STRATEGY_DESCRIPTION.md`, `docs/PRODUCTION_BASELINE.md`; `src/logic/naive_kelly.py`; `tests/test_accum_budget_tiers.py`.
+- **Docs / harness**: `STRATEGY_DESCRIPTION.md`, `docs/PRODUCTION_BASELINE.md`, `.cursorrules`; `src/logic/naive_kelly.py`; `tests/test_accum_budget_tiers.py`.
+
+### Removed (prior cleanup on main, same baseline era)
+- **Strategy Reset R1–R3 injectables** (`new_entry_rank_limit`, `bottom_bucket_krw`, `entry_cooldown_days`) and their stress scripts/tests after shortlist reject.
+
+### Added (prior cleanup on main, same baseline era)
+- **`docs/PRODUCTION_BASELINE.md`**: live vs lab checklist (FMS L1/L2 NO-GO recorded; no production promote).
+- **Entry autopsy** (`scripts/fms_entry_autopsy.py` + harness): hard≤30d vs survivor feature deltas → optional soft priors for L1 sampling.
+- **FMS lab strategy gate**: default entry gate is production `gate_vol_cap` (was `gate_none`); seeds VOO/QQQ/IAU/102110.KS; Gate BT snapshots off by default.
 
 ## [v1.13.6] - 2026-08-12
 
 ### Added
-- **Entry survival gate (Score B):** After Top20 FMS admit, reject new entries with `Vol20_Ann > 0.45` (`gate_vol_cap`). PRODUCTION FMS (`alive_pullback_v5`) unchanged for ranking/sizing.
+- **Entry survival gate (Score B):** After Top20 FMS admit, reject new entries with `Vol20_Ann > 0.45` (`gate_vol_cap`). PRODUCTION FMS (`alive_pullback_v5`) unchanged for ranking; daily ACCUM **sizing** later moved to Naive Kelly in v1.13.7.
 - **EQ lab:** `docs/ENTRY_QUALITY_EXHAUSTIVE.md`, aligned UniverseSimulator panel, gate harness (`src/logic/entry_gate.py`).
 - Session `eq_t2_gate` Gate C holdout: hard-rate 3.16%→2.48%, return −3.73%→−2.32% vs ungated aligned baseline.
 
