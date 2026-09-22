@@ -4,8 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.13.8] - 2026-09-22
+
 ### Changed
-- **Docs / harness sync**: `DEVELOPMENT.md` harness inventory + production boundary; `HARNESS_RULES.md` lists `naive_kelly` / entry-gate in logic layer; clearer run headers on `tests/test_accum_budget_tiers.py`.
+- **Strategy (daily accumulation budget)**: Reverted tier ranks to **FMS** (universe top-10 → 300k; ACCUMULATING-cohort median → 200k/100k). **Naive Kelly** sizing (v1.13.7) was **NO-GO** after backtest — no material benefit; module removed.
+- **Docs / harness**: `STRATEGY_DESCRIPTION.md`, `docs/PRODUCTION_BASELINE.md` (Naive Kelly listed under rejected experiments), `.cursorrules`, `DEVELOPMENT.md`, `HARNESS_RULES.md`; `tests/test_accum_budget_tiers.py` restored to FMS contract.
+
+### Removed
+- `src/logic/naive_kelly.py` (experiment withdrawn from production).
 
 ## [v1.13.7] - 2026-09-22
 
@@ -24,7 +30,7 @@ All notable changes to this project will be documented in this file.
 ## [v1.13.6] - 2026-08-12
 
 ### Added
-- **Entry survival gate (Score B):** After Top20 FMS admit, reject new entries with `Vol20_Ann > 0.45` (`gate_vol_cap`). PRODUCTION FMS (`alive_pullback_v5`) unchanged for ranking; daily ACCUM **sizing** later moved to Naive Kelly in v1.13.7.
+- **Entry survival gate (Score B):** After Top20 FMS admit, reject new entries with `Vol20_Ann > 0.45` (`gate_vol_cap`). PRODUCTION FMS (`alive_pullback_v5`) unchanged for ranking/sizing (Naive Kelly sizing was tried in v1.13.7 then reverted in v1.13.8).
 - **EQ lab:** `docs/ENTRY_QUALITY_EXHAUSTIVE.md`, aligned UniverseSimulator panel, gate harness (`src/logic/entry_gate.py`).
 - Session `eq_t2_gate` Gate C holdout: hard-rate 3.16%→2.48%, return −3.73%→−2.32% vs ungated aligned baseline.
 

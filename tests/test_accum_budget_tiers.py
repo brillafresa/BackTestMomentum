@@ -1,6 +1,19 @@
 """
-Harness: daily accumulation budget tiers.
+Harness: daily accumulation budget tiers (FMS ranks).
 
+Purpose
+-------
+Prove that ``StrategyEngine._get_target_value`` sizes ACCUM buys by
+universe FMS rank / ACCUMULATING-cohort FMS median (not Naive Kelly).
+
+How to run
+----------
+From repo root (no network / no DataFetcher)::
+
+    python -m pytest tests/test_accum_budget_tiers.py -q
+
+Contract
+--------
 - Universe FMS rank 1..10 → 300,000 KRW
 - Else, among ACCUMULATING cohort (include ticker): FMS >= median → 200,000
 - Else (bottom half of ACCUMULATING, incl. -999) → 100,000

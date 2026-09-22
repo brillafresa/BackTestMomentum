@@ -27,7 +27,7 @@ There is **no** `run_scan_batch.py` in this repo; production batch entrypoints a
 
 | Area | What it protects | How to verify |
 |------|------------------|---------------|
-| ACCUM budget tiers (Naive Kelly) | `_get_target_value` μ₂₀/σ²₂₀ → 300k/200k/100k; FMS unused for tiers | `pytest tests/test_accum_budget_tiers.py -q` |
+| ACCUM budget tiers (FMS) | `_get_target_value` universe top-10 / cohort median → 300k/200k/100k | `pytest tests/test_accum_budget_tiers.py -q` |
 | New-entry Top20 + entry gate | Combined FMS rank + `gate_vol_cap` | `test_new_entry_top20.py`, `test_entry_gate.py`, `test_strategy_entry_gate.py` |
 | Doc parity / FX / holidays | Trailing, rescue, liquidation slices, T+1 | `test_strategy_doc_parity.py`, `test_backtest_validity.py` |
 | FMS v5 `alive_pullback` | Frozen params, golden, reference-invariance | `test_fms_alive_pullback.py`, `test_fms_params_inject.py` |
@@ -36,7 +36,7 @@ There is **no** `run_scan_batch.py` in this repo; production batch entrypoints a
 | Universe / HK / as-of | Screens, native calendar, FX scale | `test_universe_isolation.py`, `test_hk_and_native_asof.py`, `test_momentum_parity_audit.py` |
 | E2E smoke (mock) | Mini backtest without API | `scripts/setup_mock_universe.py` then `scripts/run_harness_smoke.py` |
 
-**2026-09-22 (v1.13.7):** Switched daily ACCUM **budget ranking** from FMS to Naive Kelly (`src/logic/naive_kelly.py`). Verified with rewritten `tests/test_accum_budget_tiers.py` (synthetic Close paths: top-10 / cohort median / invalid→100k / FMS-independence) plus full `pytest tests/` and harness smoke. FMS formula and FMS uses (admit, rescue, buy priority) unchanged — see `docs/PRODUCTION_BASELINE.md`.
+**2026-09-22 (v1.13.7 → v1.13.8):** Tried sizing ACCUM budgets by Naive Kelly (μ₂₀/σ²₂₀). Backtest showed **no material benefit** → **NO-GO**; production restored to **FMS** tiers; `src/logic/naive_kelly.py` removed. Recorded in `docs/PRODUCTION_BASELINE.md`.
 
 ## Local-only artifacts (do not commit)
 

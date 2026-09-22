@@ -1,14 +1,13 @@
 # Event-Driven Momentum Backtesting System
 
-![Version](https://img.shields.io/badge/version-v1.13.7-blue)
+![Version](https://img.shields.io/badge/version-v1.13.8-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-green)
 
 A sophisticated backtesting system simulating a "Daily Installment Buying & Selling" strategy using Monte Carlo methods.
 
 ## Overview
 This system backtests a momentum “daily installment” style strategy. **Highlights** (see `CHANGELOG.md` for versions):
-*   **Daily ACCUM budgets (v1.13.7+)**: Sized by **Naive Kelly** (20d return mean/variance), not FMS — amounts still 300k / 200k / 100k KRW. FMS remains Score A for entry rank / rescue / buy priority.
-*   **FMS Logic v5**: Nonlinear momentum scoring (`alive_pullback`); KOSPI/KOSDAQ/HK alongside US markets.
+*   **FMS Logic v5**: Nonlinear momentum scoring (`alive_pullback`); KOSPI/KOSDAQ/HK alongside US markets. Daily ACCUM budgets sized by **FMS** tiers (300k / 200k / 100k KRW).
 *   **Improved Liquidation Logic**: Fixed massive sell-off bug and implemented **FIFO** accounting for positions.
 *   **Structured Logging**: Snapshots are now organized by `Simulation_ID/Run_ID` for better traceability.
 *   **Dynamic Universe Regeneration**: Reconstructs the investment universe historically based on Finviz-like filters (Price, Volume, SMA, etc.), including segmented Korean tracking.
@@ -30,7 +29,7 @@ This system backtests a momentum “daily installment” style strategy. **Highl
 ├── logs/               # Runtime outputs (gitignored except logs/README.md)
 ├── src/                # Source code
 │   ├── data/           # Data fetching, storage, FX, US listing builder
-│   ├── logic/          # Strategy, universe, FMS, naive_kelly, entry_gate
+│   ├── logic/          # Strategy, universe, FMS, entry_gate
 │   ├── engine/         # Backtester and Monte Carlo runner
 │   ├── dashboard/      # Streamlit UI
 │   ├── metadata.py     # APP_VERSION (single source; sync badge + CHANGELOG when bumping)
