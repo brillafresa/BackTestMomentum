@@ -1,76 +1,170 @@
 """
-Harness: daily accumulation budget tiers.
+Harness: daily accumulation budget tiers by Naive Kelly.
 
-- Universe FMS rank 1..10 → 300,000 KRW
-- Else, among ACCUMULATING cohort (include ticker): FMS >= median → 200,000
-- Else (bottom half of ACCUMULATING, incl. -999) → 100,000
+Naive Kelly = mean(last 20 daily returns) / var(last 20 daily returns).
+
+- Universe Naive-Kelly rank 1..10 → 300,000 KRW
+- Else, among ACCUMULATING cohort (include ticker): Kelly >= median → 200,000
+- Else (bottom half / invalid Kelly) → 100,000
 """
 
 from __future__ import annotations
 
-from typing import Dict, Set
+from typing import Dict, List, Set
 
+import numpy as np
 import pandas as pd
 
+from src.logic.naive_kelly import (
+    naive_kelly_from_close,
+    naive_kelly_map,
+    universe_naive_kelly_ranks,
+)
 from src.logic.strategy import StrategyEngine
 
 
-def _fms(scores: Dict[str, float]) -> pd.DataFrame:
-    return pd.DataFrame({"FMS": scores}).sort_values("FMS", ascending=False)
+def _closes_from_returns(rets: List[float], start: float = 100.0) -> pd.Series:
+    prices = [start]
+    for r in rets:
+        prices.append(prices[-1] * (1.0 + r))
+    idx = pd.bdate_range("2020-01-01", periods=len(prices))
+    return pd.Series(prices, index=idx, dtype=float)
 
 
-def _ranks(fms: pd.DataFrame) -> pd.Series:
-    return fms["FMS"].rank(ascending=False, method="min")
+def _ohlcv_from_rets(rets: List[float]) -> pd.DataFrame:
+    close = _closes_from_returns(rets)
+    return pd.DataFrame(
+        {
+            "Open": close,
+            "High": close,
+            "Low": close,
+            "Close": close,
+            "Volume": 1_000_000.0,
+        },
+        index=close.index,
+    )
 
 
-def test_universe_top10_gets_300k_even_if_would_be_bottom_half():
-    # Single ACCUMULATING name that is also universe rank 1
-    fms = _fms({"A": 10.0})
+def _alt_rets(mean: float, amp: float, n: int = 20) -> List[float]:
+    """Deterministic returns with mean≈mean and sample var driven by amp."""
+    return [mean + (amp if i % 2 == 0 else -amp) for i in range(n)]
+
+
+def test_naive_kelly_mean_over_var():
+    rets = [0.01] * 20
+    close = _closes_from_returns(rets)
+    assert np.isnan(naive_kelly_from_close(close))
+
+    rets2 = _alt_rets(0.01, 0.002)
+    k2 = naive_kelly_from_close(_closes_from_returns(rets2))
+    assert np.isfinite(k2)
+    assert k2 > 0
+    # mean≈0.01, sample var of ±amp series = amp^2 * n/(n-1)
+    expected_var = (0.002 ** 2) * 20 / 19
+    assert abs(k2 - (0.01 / expected_var)) < 1e-9
+
+
+def test_universe_top10_naive_kelly_gets_300k():
+    data_map: Dict[str, pd.DataFrame] = {}
+    for i in range(1, 12):
+        # weaker Kelly as i grows (same mean, larger amp → larger var)
+        data_map[f"U{i}"] = _ohlcv_from_rets(_alt_rets(0.01, 0.002 + 0.0005 * i))
+    data_map["A"] = _ohlcv_from_rets(_alt_rets(0.03, 0.001))
+
+    fms = pd.DataFrame({"FMS": {t: 1.0 for t in data_map}})
+    kelly = naive_kelly_map(data_map, data_map.keys())
+    ranks = universe_naive_kelly_ranks(kelly, fms.index)
+    assert ranks["A"] == 1.0
+
     engine = StrategyEngine()
-    tv = engine._get_target_value("A", fms, _ranks(fms), {"A"})
-    assert tv == 300_000.0
+    assert engine._get_target_value("A", kelly, ranks, {"A"}) == 300_000.0
 
 
 def test_outside_top10_top_half_accum_gets_200k():
-    # 4 ACCUMULATING: FMS 40,30,20,10 — median = 25; B=30 is top half; ranks 11+
-    scores = {f"U{i}": float(100 - i) for i in range(1, 15)}  # U1..U10 take ranks 1..10
-    scores.update({"A": 40.0, "B": 30.0, "C": 20.0, "D": 10.0})
-    fms = _fms(scores)
-    ranks = _ranks(fms)
-    assert ranks["B"] > 10
+    data_map: Dict[str, pd.DataFrame] = {}
+    for i in range(1, 11):
+        data_map[f"U{i}"] = _ohlcv_from_rets(_alt_rets(0.05, 0.001 + 0.0001 * i))
+    # ACCUM cohort A>B>C>D by Kelly; all weaker than U*
+    data_map["A"] = _ohlcv_from_rets(_alt_rets(0.02, 0.002))
+    data_map["B"] = _ohlcv_from_rets(_alt_rets(0.015, 0.002))
+    data_map["C"] = _ohlcv_from_rets(_alt_rets(0.01, 0.002))
+    data_map["D"] = _ohlcv_from_rets(_alt_rets(0.005, 0.002))
+
+    fms = pd.DataFrame({"FMS": {t: 1.0 for t in data_map}})
+    kelly = naive_kelly_map(data_map, data_map.keys())
+    ranks = universe_naive_kelly_ranks(kelly, fms.index)
+    for t in ("A", "B", "C", "D"):
+        assert ranks[t] > 10
+
     engine = StrategyEngine()
     accum: Set[str] = {"A", "B", "C", "D"}
-    assert engine._get_target_value("B", fms, ranks, accum) == 200_000.0
-    assert engine._get_target_value("A", fms, ranks, accum) == 200_000.0
+    assert engine._get_target_value("B", kelly, ranks, accum) == 200_000.0
+    assert engine._get_target_value("A", kelly, ranks, accum) == 200_000.0
 
 
 def test_outside_top10_bottom_half_accum_gets_100k():
-    scores = {f"U{i}": float(100 - i) for i in range(1, 15)}
-    scores.update({"A": 40.0, "B": 30.0, "C": 20.0, "D": 10.0})
-    fms = _fms(scores)
-    ranks = _ranks(fms)
+    data_map: Dict[str, pd.DataFrame] = {}
+    for i in range(1, 11):
+        data_map[f"U{i}"] = _ohlcv_from_rets(_alt_rets(0.05, 0.001 + 0.0001 * i))
+    data_map["A"] = _ohlcv_from_rets(_alt_rets(0.02, 0.002))
+    data_map["B"] = _ohlcv_from_rets(_alt_rets(0.015, 0.002))
+    data_map["C"] = _ohlcv_from_rets(_alt_rets(0.01, 0.002))
+    data_map["D"] = _ohlcv_from_rets(_alt_rets(0.005, 0.002))
+
+    fms = pd.DataFrame({"FMS": {t: 1.0 for t in data_map}})
+    kelly = naive_kelly_map(data_map, data_map.keys())
+    ranks = universe_naive_kelly_ranks(kelly, fms.index)
     engine = StrategyEngine()
     accum = {"A", "B", "C", "D"}
-    assert engine._get_target_value("C", fms, ranks, accum) == 100_000.0
-    assert engine._get_target_value("D", fms, ranks, accum) == 100_000.0
+    assert engine._get_target_value("C", kelly, ranks, accum) == 100_000.0
+    assert engine._get_target_value("D", kelly, ranks, accum) == 100_000.0
 
 
-def test_minus_999_in_accum_bottom_half_gets_100k():
-    scores = {f"U{i}": float(100 - i) for i in range(1, 12)}
-    scores.update({"STRONG": 5.0, "DEAD": -999.0})
-    fms = _fms(scores)
-    ranks = _ranks(fms)
+def test_invalid_naive_kelly_gets_100k():
+    short = _ohlcv_from_rets([0.01] * 5)
+    flat = _ohlcv_from_rets([0.0] * 20)
+    data_map: Dict[str, pd.DataFrame] = {
+        "SHORT": short,
+        "FLAT": flat,
+        "PEER": _ohlcv_from_rets(_alt_rets(0.01, 0.002)),
+    }
+    for i in range(1, 12):
+        data_map[f"U{i}"] = _ohlcv_from_rets(_alt_rets(0.04, 0.001 + 0.0001 * i))
+
+    fms = pd.DataFrame({"FMS": {t: 1.0 for t in data_map}})
+    kelly = naive_kelly_map(data_map, data_map.keys())
+    ranks = universe_naive_kelly_ranks(kelly, fms.index)
     engine = StrategyEngine()
-    assert engine._get_target_value("DEAD", fms, ranks, {"STRONG", "DEAD"}) == 100_000.0
+    assert engine._get_target_value("SHORT", kelly, ranks, {"PEER", "SHORT"}) == 100_000.0
+    assert engine._get_target_value("FLAT", kelly, ranks, {"PEER", "FLAT"}) == 100_000.0
 
 
-def test_positive_fms_no_longer_enough_alone_for_200k():
-    """Former rule used FMS>0 → 200k; now weak vs ACCUMULATING peers → 100k."""
-    scores = {f"U{i}": float(50 - i) for i in range(1, 12)}  # top10 universe
-    scores.update({"PEER": 10.0, "WEAK_POS": 0.5})
-    fms = _fms(scores)
-    ranks = _ranks(fms)
-    assert ranks["WEAK_POS"] > 10
-    assert float(fms.loc["WEAK_POS", "FMS"]) > 0
+def test_fms_no_longer_drives_budget_tiers():
+    """High FMS but weak Kelly → 100k; low FMS but strong Kelly in top-10 → 300k."""
+    data_map: Dict[str, pd.DataFrame] = {}
+    for i in range(1, 11):
+        data_map[f"U{i}"] = _ohlcv_from_rets(_alt_rets(0.01, 0.01 + 0.001 * i))
+    data_map["STAR"] = _ohlcv_from_rets(_alt_rets(0.04, 0.001))
+    data_map["WEAK"] = _ohlcv_from_rets(_alt_rets(-0.01, 0.05))
+    data_map["PEER"] = _ohlcv_from_rets(_alt_rets(0.02, 0.002))
+
+    fms = pd.DataFrame(
+        {
+            "FMS": {
+                **{f"U{i}": float(i) for i in range(1, 11)},
+                "STAR": -999.0,
+                "WEAK": 100.0,
+                "PEER": 50.0,
+            }
+        }
+    )
+    kelly = naive_kelly_map(data_map, data_map.keys())
+    ranks = universe_naive_kelly_ranks(kelly, fms.index)
+    assert ranks["STAR"] <= 10
+    assert ranks["WEAK"] > 10
+
     engine = StrategyEngine()
-    assert engine._get_target_value("WEAK_POS", fms, ranks, {"PEER", "WEAK_POS"}) == 100_000.0
+    assert engine._get_target_value("STAR", kelly, ranks, {"STAR"}) == 300_000.0
+    assert (
+        engine._get_target_value("WEAK", kelly, ranks, {"PEER", "WEAK"}) == 100_000.0
+    )

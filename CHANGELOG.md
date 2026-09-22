@@ -14,6 +14,12 @@ All notable changes to this project will be documented in this file.
 ### Changed
 - **FMS lab strategy gate**: default entry gate is production `gate_vol_cap` (was `gate_none`); seeds VOO/QQQ/IAU/102110.KS; Gate BT snapshots off by default.
 
+## [v1.13.7] - 2026-09-22
+
+### Changed
+- **Strategy (daily accumulation budget)**: Tier ranks use **Naive Kelly** `mean(r_{1..20}) / var(r_{1..20})` instead of FMS (amounts unchanged: universe top-10 → 300k; ACCUMULATING-cohort top half → 200k; bottom half / invalid → 100k). Entry admit and cash buy priority remain FMS.
+- **Docs / harness**: `STRATEGY_DESCRIPTION.md`, `docs/PRODUCTION_BASELINE.md`; `src/logic/naive_kelly.py`; `tests/test_accum_budget_tiers.py`.
+
 ## [v1.13.6] - 2026-08-12
 
 ### Added

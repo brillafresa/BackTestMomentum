@@ -1,6 +1,6 @@
 # Production baseline (what is actually applied)
 
-**Last confirmed:** 2026-08-18 (after Strategy Reset R1–R3 reject + FMS L1/L2 NO-GO; Reset injectables removed from code).
+**Last confirmed:** 2026-09-22 (Naive Kelly accumulation budgets; prior: 2026-08-18 Reset R1–R3 reject + FMS L1/L2 NO-GO).
 
 This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab sessions under `logs/fms_lab/` are **experiments only** until Gate E promote.
 
@@ -8,11 +8,11 @@ This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab s
 
 | Axis | Value | SSOT |
 |------|--------|------|
-| App version | `v1.13.6` | [`src/metadata.py`](../src/metadata.py) |
+| App version | `v1.13.7` | [`src/metadata.py`](../src/metadata.py) |
 | FMS formula | `alive_pullback_v5` | [`src/logic/fms_features.py`](../src/logic/fms_features.py) `PRODUCTION_FORMULA_ID` |
 | FMS params session | `cal_fms_20260730_190637` | same file `PRODUCTION_SESSION_ID` / `PRODUCTION_ALIVE_PULLBACK_PARAMS` |
 | New-entry rank | Top **20** (combined ACCUM ∪ admits ∪ candidate) | [`src/logic/strategy.py`](../src/logic/strategy.py) `NEW_ENTRY_RANK_LIMIT` |
-| Daily ACCUM budgets | 300k / 200k / **100k** KRW | strategy `_get_target_value` |
+| Daily ACCUM budgets | 300k / 200k / **100k** KRW by **Naive Kelly** (μ₂₀/σ²₂₀) | strategy `_get_target_value` + [`src/logic/naive_kelly.py`](../src/logic/naive_kelly.py) |
 | Entry cool-down | **off** (0) | no injectable; removed with R3 reject |
 | Entry gate (Score B) | **`gate_vol_cap`** (`Vol20_Ann > 0.45` skip new admits) | [`src/logic/entry_gate.py`](../src/logic/entry_gate.py) `EntryGateConfig.production()` |
 | Stops / Priority-2 / trailing | as in STRATEGY_DESCRIPTION | unchanged by Reset/L1 |
@@ -39,3 +39,9 @@ python -c "from src.logic.fms_features import PRODUCTION_FORMULA_ID, PRODUCTION_
 ```
 
 Expected: `alive_pullback_v5` · `cal_fms_20260730_190637` · `gate_vol_cap` · `20`.
+
+Budget tiers (Naive Kelly):
+
+```text
+python -c "from src.logic.naive_kelly import naive_kelly_from_close; import pandas as pd; print('ok', naive_kelly_from_close)"
+```

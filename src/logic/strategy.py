@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from src.logic.currency import fx_rate_to_krw, has_bar_on, local_to_krw
 from src.logic.entry_gate import EntryGateConfig, GATE_NONE, passes_entry_gate
+from src.logic.naive_kelly import naive_kelly_map, universe_naive_kelly_ranks
 
 
 class PositionStatus(Enum):
@@ -141,36 +142,32 @@ class StrategyEngine:
     def _get_target_value(
         self,
         ticker: str,
-        universe_fms: pd.DataFrame,
-        ranks: pd.Series,
+        kelly_scores: pd.Series,
+        kelly_ranks: pd.Series,
         accumulating_tickers: set,
     ) -> float:
         """
-        Daily buy budget (KRW):
-        - Universe FMS rank ≤ 10 → 300,000
+        Daily buy budget (KRW) by Naive Kelly (mean/var of last 20 daily returns):
+        - Universe Naive-Kelly rank ≤ 10 → 300,000
         - Else, among accumulating_tickers (should include ``ticker``):
-          FMS >= cohort median → 200,000; else → 100,000
+          Kelly >= cohort median → 200,000; else → 100,000
+        Invalid/missing Kelly → bottom tier (100,000).
         """
-        fms_val = -999.0
-        rank = 9999
-        if ticker in universe_fms.index:
-            fms_val = float(universe_fms.loc[ticker, "FMS"])
-            rank = float(ranks.get(ticker, 9999))
-
-        if rank <= 10:
+        rank = float(kelly_ranks.get(ticker, 9999))
+        if np.isfinite(rank) and rank <= 10:
             return 300_000.0
 
+        kelly_val = float(kelly_scores.get(ticker, float("nan")))
         cohort = set(accumulating_tickers) | {ticker}
         vals = []
         for t in cohort:
-            if t in universe_fms.index:
-                vals.append(float(universe_fms.loc[t, "FMS"]))
-            elif t == ticker:
-                vals.append(float(fms_val))
-        if not vals:
+            v = float(kelly_scores.get(t, float("nan")))
+            if np.isfinite(v):
+                vals.append(v)
+        if not vals or not np.isfinite(kelly_val):
             return 100_000.0
         median = float(np.median(vals))
-        if fms_val >= median:
+        if kelly_val >= median:
             return 200_000.0
         return 100_000.0
 
@@ -202,7 +199,8 @@ class StrategyEngine:
         self,
         universe_fms: pd.DataFrame,
         positions: Dict[str, Position],
-        fms_ranks: pd.Series,
+        kelly_scores: pd.Series,
+        kelly_ranks: pd.Series,
         potential_buys: List[str],
         buy_capital_needed: float,
         blocked_from_buy: set,
@@ -248,7 +246,7 @@ class StrategyEngine:
                     if pos.status == PositionStatus.ACCUMULATING
                 }
                 tv = self._get_target_value(
-                    ticker, universe_fms, fms_ranks, accum_now
+                    ticker, kelly_scores, kelly_ranks, accum_now
                 )
                 if self._within_buy_price_cap(
                     ticker, df, tv, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
@@ -261,7 +259,8 @@ class StrategyEngine:
         self,
         universe_fms: pd.DataFrame,
         positions: Dict[str, Position],
-        fms_ranks: pd.Series,
+        kelly_scores: pd.Series,
+        kelly_ranks: pd.Series,
         new_buys: List[str],
         potential_buys: List[str],
         buy_capital_needed: float,
@@ -342,7 +341,7 @@ class StrategyEngine:
                 ):
                     continue
 
-            tv = self._get_target_value(cand, universe_fms, fms_ranks, accum_set)
+            tv = self._get_target_value(cand, kelly_scores, kelly_ranks, accum_set)
             df = data_map.get(cand)
             if df is not None and not self._within_buy_price_cap(
                 cand, df, tv, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
@@ -380,6 +379,11 @@ class StrategyEngine:
         orders: List[Order] = []
         
         fms_ranks = universe_fms['FMS'].rank(ascending=False, method='min') if 'FMS' in universe_fms.columns else pd.Series(dtype=float)
+        kelly_tickers = set(universe_fms.index.astype(str).tolist()) | {
+            str(t) for t in positions.keys()
+        } | {str(t) for t in data_map.keys()}
+        kelly_scores = naive_kelly_map(data_map, kelly_tickers)
+        kelly_ranks = universe_naive_kelly_ranks(kelly_scores, universe_fms.index)
         
         positions_to_close_intraday: List[str] = []
         blocked_from_buy: set = set()
@@ -458,7 +462,7 @@ class StrategyEngine:
                         if pos.status == PositionStatus.ACCUMULATING
                     }
                     tv = self._get_target_value(
-                        ticker, universe_fms, fms_ranks, accum_now
+                        ticker, kelly_scores, kelly_ranks, accum_now
                     )
                     if tv <= 0:
                         continue
@@ -473,7 +477,8 @@ class StrategyEngine:
         buy_capital_needed = self._rescue_liquidating_in_top50(
             universe_fms,
             positions,
-            fms_ranks,
+            kelly_scores,
+            kelly_ranks,
             potential_buys,
             buy_capital_needed,
             blocked_from_buy,
@@ -493,7 +498,8 @@ class StrategyEngine:
         buy_capital_needed = self._append_new_entries(
             universe_fms,
             positions,
-            fms_ranks,
+            kelly_scores,
+            kelly_ranks,
             new_buys,
             potential_buys,
             buy_capital_needed,
@@ -587,7 +593,7 @@ class StrategyEngine:
                         if pos.status == PositionStatus.ACCUMULATING
                     }
                     buy_capital_needed -= self._get_target_value(
-                        tick, universe_fms, fms_ranks, accum_now | {tick}
+                        tick, kelly_scores, kelly_ranks, accum_now | {tick}
                     )
                     
                 curr_val = self._krw_value(
@@ -645,7 +651,8 @@ class StrategyEngine:
             buy_capital_needed = self._append_new_entries(
                 universe_fms,
                 positions,
-                fms_ranks,
+                kelly_scores,
+                kelly_ranks,
                 new_buys,
                 potential_buys,
                 buy_capital_needed,
@@ -712,7 +719,7 @@ class StrategyEngine:
                 continue
             
             tv = self._get_target_value(
-                ticker, universe_fms, fms_ranks, accum_for_budget
+                ticker, kelly_scores, kelly_ranks, accum_for_budget
             )
             fms_val = -999.0
             if len(universe_fms) > 0 and ticker in universe_fms.index:
