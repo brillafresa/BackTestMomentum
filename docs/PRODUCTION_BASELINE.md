@@ -1,6 +1,6 @@
 # Production baseline (what is actually applied)
 
-**Last confirmed:** 2026-10-05 (bottom-half ACCUM daily buy → 0; Group 2 force-liquidate by mark KRW).
+**Last confirmed:** 2026-10-05 (tradeability SMA5 downside parity with Momentum v5.0.12).
 
 This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab sessions under `logs/fms_lab/` are **experiments only** until Gate E promote.
 
@@ -8,9 +8,10 @@ This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab s
 
 | Axis | Value | SSOT |
 |------|--------|------|
-| App version | `v1.13.9` | [`src/metadata.py`](../src/metadata.py) |
+| App version | `v1.13.10` | [`src/metadata.py`](../src/metadata.py) |
 | FMS formula | `alive_pullback_v5` | [`src/logic/fms_features.py`](../src/logic/fms_features.py) `PRODUCTION_FORMULA_ID` |
 | FMS params session | `cal_fms_20260730_190637` | same file `PRODUCTION_SESSION_ID` / `PRODUCTION_ALIVE_PULLBACK_PARAMS` |
+| Tradeability (−999) | TR/prev_close>30% (63d); **SMA5** downside <-7% ≥4/20d (Momentum v5.0.12) | [`src/logic/analysis.py`](../src/logic/analysis.py); version `tr_v2_tr30_sma5_dd07x4` |
 | New-entry rank | Top **20** (combined ACCUM ∪ admits ∪ candidate) | [`src/logic/strategy.py`](../src/logic/strategy.py) `NEW_ENTRY_RANK_LIMIT` |
 | Daily ACCUM budgets | 300k / 200k / **0** KRW by **FMS** (universe top-10 / ACCUM cohort median; bottom half stays ACCUM, no buy) | strategy `_get_target_value` |
 | Liquidity Group 2 | ACCUM FMS bottom half, Day-T mark KRW ascending (≤10/day with Group 1) | strategy liquidity block |

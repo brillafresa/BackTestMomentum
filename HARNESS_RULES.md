@@ -66,6 +66,9 @@ python -m pytest tests/test_accum_budget_tiers.py -q
 
 # Targeted: liquidity Group 2 (FMS bottom-half × Day-T mark KRW)
 python -m pytest tests/test_force_liquidate_group2.py -q
+
+# Targeted: tradeability −999 (Momentum v5.0.12 SMA5 downside)
+python -m pytest tests/test_tradeability_sma5.py -q
 ```
 
 ## 6. Definition of Done

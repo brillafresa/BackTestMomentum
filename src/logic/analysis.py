@@ -31,7 +31,8 @@ class FMSCalculator:
         Returns True if DISQUALIFIED.
 
         Mirrors Momentum ``core.tradeability.calculate_tradeability_filters``
-        on a single-symbol OHLC frame (thresholds identical).
+        (v5.0.12): fatal TR/prev_close > 30% in 63d; repeated downside
+        (low / SMA5(close)_t - 1) < -7% on >=4 of last 20 sessions.
         """
         if df is None or df.empty:
             return True
@@ -67,7 +68,9 @@ class FMSCalculator:
 
         # Momentum divides by prev_close directly (zeros → inf/NaN, not bfilled).
         daily_true_range_vol = true_range / prev_close
-        daily_downside_risk = (low_fixed / prev_close) - 1.0
+        # Momentum v5.0.12: repeated downside vs same-bar SMA5(close) (no shift).
+        ma5 = close.rolling(5, min_periods=5).mean()
+        daily_downside_risk = (low_fixed / ma5) - 1.0
 
         extreme_days = daily_true_range_vol.tail(63)
         if (extreme_days > 0.30).any():

@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.13.10] - 2026-10-05
+
+### Changed
+- **FMS tradeability (Momentum v5.0.12 parity)**: Repeated downside disqualification now uses `(low / SMA5(close)_t) - 1 < -7%` (≥4 of last 20), not `(low / prev_close)`. Fatal TR/prev_close >30% in 63d unchanged. `TRADEABILITY_VERSION` → `tr_v2_tr30_sma5_dd07x4`.
+- **Docs**: `STRATEGY_DESCRIPTION.md` FMS penalty wording; `docs/PRODUCTION_BASELINE.md`.
+
+### Verification (harness)
+- `python -m pytest tests/test_tradeability_sma5.py -q` (SMA5 DQ · mild pass · prev_close-only non-DQ · FMS=-999)
+- Full suite: `python -m pytest tests/ -q`
+
+### Audit note (other FMS parity)
+Compared Momentum `core/tradeability.py` + CHANGELOG v5.0.11/12 against BackTest: only the downside denominator differed. TR rule, H/L=0 glitch fix, 63d gate, and thresholds matched. Scoring formula/params (`alive_pullback_v5`) not changed in this sync.
+
 ## [v1.13.9] - 2026-10-05
 
 ### Changed
