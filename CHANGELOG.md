@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.13.9] - 2026-10-05
+
+### Changed
+- **Strategy (daily accumulation budget)**: ACCUMULATING-cohort FMS **bottom half** (below median, incl. -999) daily buy → **0 KRW** (no BUY; remain `ACCUMULATING`). Top-10 → 300k and cohort top half → 200k unchanged.
+- **Strategy (liquidity Group 2)**: After midpoint Group 1, force-liquidate from FMS bottom-half ACCUM ordered by **Day-T mark KRW** (`shares × Close × FX`) ascending (≤10/day with Group 1). Replaces worst 1-month return sort; pool is not limited to `potential_buys`.
+- **Docs / harness**: `STRATEGY_DESCRIPTION.md`, `docs/PRODUCTION_BASELINE.md`, `.cursorrules`, `DEVELOPMENT.md`, `HARNESS_RULES.md`; `tests/test_accum_budget_tiers.py`; new `tests/test_force_liquidate_group2.py`.
+
+### Verification (harness)
+- Budget contract: `python -m pytest tests/test_accum_budget_tiers.py -q`
+- Group 2 mark-KRW order + top-half exclusion: `python -m pytest tests/test_force_liquidate_group2.py -q`
+- Full isolation suite + mock smoke: `python -m pytest tests/ -q` then `python scripts/run_harness_smoke.py`
+
 ## [v1.13.8] - 2026-09-22
 
 ### Changed

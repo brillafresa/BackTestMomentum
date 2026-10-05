@@ -61,8 +61,11 @@ python scripts/run_harness_smoke.py
 # Pytest isolation suite
 python -m pytest tests/ -q
 
-# Targeted: FMS ACCUM budget tiers
+# Targeted: FMS ACCUM budget tiers (300k / 200k / 0)
 python -m pytest tests/test_accum_budget_tiers.py -q
+
+# Targeted: liquidity Group 2 (FMS bottom-half × Day-T mark KRW)
+python -m pytest tests/test_force_liquidate_group2.py -q
 ```
 
 ## 6. Definition of Done

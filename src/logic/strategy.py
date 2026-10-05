@@ -149,7 +149,7 @@ class StrategyEngine:
         Daily buy budget (KRW):
         - Universe FMS rank ≤ 10 → 300,000
         - Else, among accumulating_tickers (should include ``ticker``):
-          FMS >= cohort median → 200,000; else → 100,000
+          FMS >= cohort median → 200,000; else → 0 (no buy; stay ACCUMULATING)
         """
         fms_val = -999.0
         rank = 9999
@@ -168,11 +168,11 @@ class StrategyEngine:
             elif t == ticker:
                 vals.append(float(fms_val))
         if not vals:
-            return 100_000.0
+            return 0.0
         median = float(np.median(vals))
         if fms_val >= median:
             return 200_000.0
-        return 100_000.0
+        return 0.0
 
     def _fx(
         self,
@@ -508,7 +508,7 @@ class StrategyEngine:
         )
         accumulating_count = sum(1 for p in positions.values() if p.status == PositionStatus.ACCUMULATING)
 
-        # Liquidity check: force lowest-momentum holdings into LIQUIDATING
+        # Liquidity check: force holdings into LIQUIDATING (midpoint, then FMS bottom-half by mark KRW)
         current_projected_cash = cash_balance + intraday_proceeds_krw
         
         for ticker, p in positions.items():
@@ -624,12 +624,44 @@ class StrategyEngine:
                 _force_liquidate(c)
                 cand_info.remove(c)
                 
-            # Group 2: Worst 1-month returns
+            # Group 2: FMS bottom-half ACCUM by Day-T mark KRW ascending
+            # (separate pool — bottom-half often has tv=0 and is not in potential_buys)
             is_short_cash = current_projected_cash < buy_capital_needed
             is_full = accumulating_count >= self.max_positions
             if (is_short_cash or is_full) and liquidated_count < 10:
-                cand_info.sort(key=lambda x: x['r1m'])
-                for c in list(cand_info):
+                accum_g2 = {
+                    t
+                    for t, pos in positions.items()
+                    if pos.status == PositionStatus.ACCUMULATING
+                }
+                cohort_vals: List[float] = []
+                for t in accum_g2:
+                    if t in universe_fms.index:
+                        cohort_vals.append(float(universe_fms.loc[t, "FMS"]))
+                cohort_median = (
+                    float(np.median(cohort_vals)) if cohort_vals else float("-inf")
+                )
+                group2_cands = []
+                for t in sorted(accum_g2):
+                    if t in positions_to_close_intraday or t in blocked_from_buy:
+                        continue
+                    df = data_map.get(t)
+                    if df is None or len(df) == 0:
+                        continue
+                    fms_val = -999.0
+                    if t in universe_fms.index:
+                        fms_val = float(universe_fms.loc[t, "FMS"])
+                    if fms_val >= cohort_median:
+                        continue
+                    close = float(df["Close"].iloc[-1])
+                    mark_krw = self._krw_value(
+                        t, positions[t].shares, close, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
+                    )
+                    group2_cands.append(
+                        {"ticker": t, "price": close, "mark_krw": mark_krw}
+                    )
+                group2_cands.sort(key=lambda x: (x["mark_krw"], x["ticker"]))
+                for c in group2_cands:
                     is_short_cash = current_projected_cash < buy_capital_needed
                     is_full = accumulating_count >= self.max_positions
                     if not is_short_cash and not is_full:
@@ -637,8 +669,6 @@ class StrategyEngine:
                     if liquidated_count >= 10:
                         break
                     _force_liquidate(c)
-                    if c in cand_info:
-                        cand_info.remove(c)
 
             # Same-day slot replace: refill new entries into freed spots
             remaining_spots = self.max_positions - accumulating_count

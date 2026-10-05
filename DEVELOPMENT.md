@@ -27,7 +27,8 @@ There is **no** `run_scan_batch.py` in this repo; production batch entrypoints a
 
 | Area | What it protects | How to verify |
 |------|------------------|---------------|
-| ACCUM budget tiers (FMS) | `_get_target_value` universe top-10 / cohort median → 300k/200k/100k | `pytest tests/test_accum_budget_tiers.py -q` |
+| ACCUM budget tiers (FMS) | `_get_target_value` universe top-10 / cohort median → 300k/200k/0 | `pytest tests/test_accum_budget_tiers.py -q` |
+| Liquidity Group 2 | FMS bottom-half ACCUM × Day-T mark KRW ascending | `pytest tests/test_force_liquidate_group2.py -q` |
 | New-entry Top20 + entry gate | Combined FMS rank + `gate_vol_cap` | `test_new_entry_top20.py`, `test_entry_gate.py`, `test_strategy_entry_gate.py` |
 | Doc parity / FX / holidays | Trailing, rescue, liquidation slices, T+1 | `test_strategy_doc_parity.py`, `test_backtest_validity.py` |
 | FMS v5 `alive_pullback` | Frozen params, golden, reference-invariance | `test_fms_alive_pullback.py`, `test_fms_params_inject.py` |
@@ -35,6 +36,8 @@ There is **no** `run_scan_batch.py` in this repo; production batch entrypoints a
 | Entry autopsy | Hard≤30d vs survivor feature deltas | `test_fms_entry_autopsy.py` + `scripts/fms_entry_autopsy.py` |
 | Universe / HK / as-of | Screens, native calendar, FX scale | `test_universe_isolation.py`, `test_hk_and_native_asof.py`, `test_momentum_parity_audit.py` |
 | E2E smoke (mock) | Mini backtest without API | `scripts/setup_mock_universe.py` then `scripts/run_harness_smoke.py` |
+
+**2026-10-05 (v1.13.9):** ACCUM cohort FMS bottom half daily buy → **0** (stay ACCUM). Liquidity Group 2 → bottom-half by Day-T mark KRW ascending (replaces worst 1M return). Harness: `test_accum_budget_tiers.py`, `test_force_liquidate_group2.py`.
 
 **2026-09-22 (v1.13.7 → v1.13.8):** Tried sizing ACCUM budgets by Naive Kelly (μ₂₀/σ²₂₀). Backtest showed **no material benefit** → **NO-GO**; production restored to **FMS** tiers; `src/logic/naive_kelly.py` removed. Recorded in `docs/PRODUCTION_BASELINE.md`.
 

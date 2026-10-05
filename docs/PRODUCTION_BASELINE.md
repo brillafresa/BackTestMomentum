@@ -1,6 +1,6 @@
 # Production baseline (what is actually applied)
 
-**Last confirmed:** 2026-09-22 (reverted ACCUM budgets to FMS; Naive Kelly NO-GO after backtest).
+**Last confirmed:** 2026-10-05 (bottom-half ACCUM daily buy → 0; Group 2 force-liquidate by mark KRW).
 
 This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab sessions under `logs/fms_lab/` are **experiments only** until Gate E promote.
 
@@ -8,11 +8,12 @@ This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab s
 
 | Axis | Value | SSOT |
 |------|--------|------|
-| App version | `v1.13.8` | [`src/metadata.py`](../src/metadata.py) |
+| App version | `v1.13.9` | [`src/metadata.py`](../src/metadata.py) |
 | FMS formula | `alive_pullback_v5` | [`src/logic/fms_features.py`](../src/logic/fms_features.py) `PRODUCTION_FORMULA_ID` |
 | FMS params session | `cal_fms_20260730_190637` | same file `PRODUCTION_SESSION_ID` / `PRODUCTION_ALIVE_PULLBACK_PARAMS` |
 | New-entry rank | Top **20** (combined ACCUM ∪ admits ∪ candidate) | [`src/logic/strategy.py`](../src/logic/strategy.py) `NEW_ENTRY_RANK_LIMIT` |
-| Daily ACCUM budgets | 300k / 200k / **100k** KRW by **FMS** (universe top-10 / ACCUM cohort median) | strategy `_get_target_value` |
+| Daily ACCUM budgets | 300k / 200k / **0** KRW by **FMS** (universe top-10 / ACCUM cohort median; bottom half stays ACCUM, no buy) | strategy `_get_target_value` |
+| Liquidity Group 2 | ACCUM FMS bottom half, Day-T mark KRW ascending (≤10/day with Group 1) | strategy liquidity block |
 | Entry cool-down | **off** (0) | no injectable; removed with R3 reject |
 | Entry gate (Score B) | **`gate_vol_cap`** (`Vol20_Ann > 0.45` skip new admits) | [`src/logic/entry_gate.py`](../src/logic/entry_gate.py) `EntryGateConfig.production()` |
 | Stops / Priority-2 / trailing | as in STRATEGY_DESCRIPTION | unchanged by Reset/L1 |
@@ -26,7 +27,7 @@ EQ gate protocol: [`docs/ENTRY_QUALITY_EXHAUSTIVE.md`](ENTRY_QUALITY_EXHAUSTIVE.
 | Experiment | What it tried | Status |
 |------------|---------------|--------|
 | Reset **R1** Top20→Top10 | injectable `new_entry_rank_limit` | **Rejected** — code removed |
-| Reset **R2** bottom ACCUM→0 | injectable `bottom_bucket_krw` | **Rejected** — code removed |
+| Reset **R2** bottom ACCUM→0 | injectable `bottom_bucket_krw` | **Rejected as injectable** — code removed; **v1.13.9** ships the same *policy* as fixed production (not an injectable) |
 | Reset **R3** 3d cool-down | injectable `entry_cooldown_days` | **Rejected** — code removed |
 | FMS **L1** `l1_entry_surv_20260818` weight search | candidate `d247ddd98becca17` etc. | **NO-GO production** — params **not** written into `PRODUCTION_*`; see `logs/fms_lab/l1_entry_surv_20260818/RETROSPECTIVE.md` |
 | FMS **L2** `l2_entry_surv_20260818` formula hyps | `mid_damp` / `grind_downside` / `decouple_alive` | **NO-GO production** — val OK, **holdout fail**; see `logs/fms_lab/l2_entry_surv_20260818/RETROSPECTIVE.md` |
@@ -41,8 +42,8 @@ python -c "from src.logic.fms_features import PRODUCTION_FORMULA_ID, PRODUCTION_
 
 Expected: `alive_pullback_v5` · `cal_fms_20260730_190637` · `gate_vol_cap` · `20`.
 
-Budget tiers (FMS → 300k / 200k / 100k):
+Budget tiers (FMS → 300k / 200k / 0) and Group 2 mark-KRW:
 
 ```text
-python -m pytest tests/test_accum_budget_tiers.py -q
+python -m pytest tests/test_accum_budget_tiers.py tests/test_force_liquidate_group2.py -q
 ```

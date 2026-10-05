@@ -287,7 +287,7 @@ def test_no_liquidation_sell_scheduled_on_ticker_holiday():
 def test_price_above_budget_plus_90k_excluded_from_buy_capital_need():
     """Skip that day's buy (stay ACCUMULATING) — must not inflate cash-shortfall force path."""
     engine = StrategyEngine(max_positions=100)
-    # One share price 500k >> 100k+90k; FMS<=0 → tv=100k
+    # One share price 500k >> 200k+90k (single ACCUM cohort → 200k); must stay out of buys
     df = _flat(60, 500_000.0)
     day = df.index[-1]
     positions = {"EXP.KS": _accum("EXP.KS", shares=1, avg=50.0)}
