@@ -21,7 +21,7 @@ from src.metadata import APP_VERSION
 
 # Config
 st.set_page_config(
-    page_title=f"모멘텀 전략 대시보드 v{APP_VERSION}",
+    page_title=f"모멘텀 전략 대시보드 {APP_VERSION}",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -125,7 +125,7 @@ with st.sidebar:
     st.caption(f"갱신 주기: {refresh_rate}초")
 
 # --- MAIN CONTENT ---
-st.subheader(f"🚀 모멘텀 전략 실시간 대시보드 v{APP_VERSION}")
+st.subheader(f"🚀 모멘텀 전략 실시간 대시보드 {APP_VERSION}")
 
 data = load_data()
 

@@ -14,14 +14,7 @@ Authoritative project rules for tools and AI: **`.cursorrules`**. Verification p
 
 ## Production vs harness boundary
 
-| Surface | Path | Must not import |
-|---------|------|-----------------|
-| CLI sim | `src/main.py`, `run_simulation.bat`, `run_full_simulation.bat` | `tests.*`, `scripts.setup_mock_*` |
-| Dashboard | `src/dashboard/app.py`, `run_dashboard.bat` | Mock fixtures / harness helpers |
-| Logic/engine | `src/logic/*`, `src/engine/*` | `DataFetcher` hard-wired; harness injects storage/FX |
-| Isolation harness | `tests/`, `tests/harness/`, `scripts/setup_mock_universe.py`, `scripts/run_harness_smoke.py` | Live yfinance (hard rule) |
-
-There is **no** `run_scan_batch.py` in this repo; production batch entrypoints are the `.bat` files above. Streamlit UI is `src/dashboard/app.py` (imports `APP_VERSION` only from `src.metadata` — no harness fixtures).
+See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`; production entrypoints are `src/main.py` + `.bat` files and Streamlit `src/dashboard/app.py` (no Mock fixtures).
 
 ## Harness inventory (strategy / FMS / quant)
 
@@ -29,7 +22,7 @@ There is **no** `run_scan_batch.py` in this repo; production batch entrypoints a
 |------|------------------|---------------|
 | ACCUM budget tiers (FMS) | `_get_target_value` universe top-10 / cohort median → 300k/200k/0 | `pytest tests/test_accum_budget_tiers.py -q` |
 | Liquidity Group 2 | FMS bottom-half ACCUM × Day-T mark KRW ascending | `pytest tests/test_force_liquidate_group2.py -q` |
-| Tradeability −999 (SMA5) | Momentum v5.0.12 downside vs SMA5(close) | `pytest tests/test_tradeability_sma5.py -q` |
+| Tradeability −999 (MED3) | Momentum v5.0.15 downside vs MED3(close) | `pytest tests/test_tradeability_med3.py -q` |
 | New-entry Top20 + entry gate | Combined FMS rank + `gate_vol_cap` | `test_new_entry_top20.py`, `test_entry_gate.py`, `test_strategy_entry_gate.py` |
 | Hard / trailing stops | −12% hard; prior-day 3d Close median trail HWM | `test_trailing_stop_hwm.py`, `test_strategy_doc_parity.py` |
 | Zero-budget BUY guard | `tv<=0` must not emit/fill 1-share (+90k) buys | `test_zero_budget_buy.py` |
@@ -41,13 +34,15 @@ There is **no** `run_scan_batch.py` in this repo; production batch entrypoints a
 | Universe / HK / as-of | Screens, native calendar, FX scale | `test_universe_isolation.py`, `test_hk_and_native_asof.py`, `test_momentum_parity_audit.py` |
 | E2E smoke (mock) | Mini backtest without API | `scripts/setup_mock_universe.py` then `scripts/run_harness_smoke.py` |
 
+**2026-11-16 (v1.13.14):** Tradeability repeated-downside denominator → **MED3(close)** (Momentum v5.0.15 parity; was SMA5 / v5.0.12). Harness: `test_tradeability_med3.py`.
+
 **2026-11-16 (v1.13.13):** Doc/code audit parity (slots, Group1 pool, small-lot SELL, −999 budget, rescue pending cancel, post-entry trail HWM). Harness: `test_audit_parity_fixes.py`.
 
 **2026-11-16 (v1.13.12):** Zero ACCUM budget must not buy (fixes sub-100k 1-share fills). Harness: `test_zero_budget_buy.py`.
 
 **2026-11-16 (v1.13.11):** Hard stop → **−12%** (`×0.88`); trailing reference → **prior-day 3d Close median** (was 5d SMA). Harness: `test_trailing_stop_hwm.py`.
 
-**2026-10-05 (v1.13.10):** Tradeability repeated-downside denominator → **SMA5(close)** (Momentum v5.0.12 parity). Harness: `test_tradeability_sma5.py`.
+**2026-10-05 (v1.13.10):** Tradeability repeated-downside denominator → **SMA5(close)** (Momentum v5.0.12; superseded by v1.13.14 MED3).
 
 **2026-10-05 (v1.13.9):** ACCUM cohort FMS bottom half daily buy → **0** (stay ACCUM). Liquidity Group 2 → bottom-half by Day-T mark KRW ascending (replaces worst 1M return). Harness: `test_accum_budget_tiers.py`, `test_force_liquidate_group2.py`.
 

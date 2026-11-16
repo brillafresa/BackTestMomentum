@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.13.14] - 2026-11-16
+
+### Changed
+- **FMS tradeability (Momentum v5.0.15 parity)**: Repeated downside disqualification now uses `(low / MED3(close)_t) - 1 < -7%` (≥4 of last 20), not SMA5. Fatal TR/prev_close >30% in 63d unchanged. Added `rolling_close_median` in `fms_indicators`. `TRADEABILITY_VERSION` → `tr_v3_tr30_med3_dd07x4`.
+
+### Docs / harness
+- Replaced `tests/test_tradeability_sma5.py` with `tests/test_tradeability_med3.py` (purpose + run instructions in module docstring).
+- Synced `.cursorrules`, `HARNESS_RULES.md`, `STRATEGY_DESCRIPTION.md`, `docs/PRODUCTION_BASELINE.md`, `DEVELOPMENT.md`, `TODO.md`, handoff `COMPAT.md`.
+- Dashboard title uses `APP_VERSION` once (avoids `vv1.x` double prefix).
+
+### Verification (harness)
+- `python -m pytest tests/test_tradeability_med3.py -q` (MED3 DQ · mild · SMA5-gap non-DQ · spike prev_close non-DQ · FMS=-999 · version id)
+- Full isolation suite: `python -m pytest tests/ -q`
+
+
 ## [v1.13.13] - 2026-11-16
 
 ### Fixed

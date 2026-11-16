@@ -18,7 +18,7 @@ from src.logic.fms_features import (
 from src.metadata import APP_VERSION
 
 # Bump when calculate_tradeability_filters thresholds / denominator change.
-TRADEABILITY_VERSION = "tr_v2_tr30_sma5_dd07x4"
+TRADEABILITY_VERSION = "tr_v3_tr30_med3_dd07x4"
 
 
 def _canonical_params(params: Mapping[str, float]) -> str:

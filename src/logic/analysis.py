@@ -19,7 +19,11 @@ from src.logic.fms_features import (
     build_panel_feature_frame,
     score_production_fms_features,
 )
-from src.logic.fms_indicators import harmonize_calendar, mask_non_positive_prices
+from src.logic.fms_indicators import (
+    harmonize_calendar,
+    mask_non_positive_prices,
+    rolling_close_median,
+)
 
 
 class FMSCalculator:
@@ -31,8 +35,8 @@ class FMSCalculator:
         Returns True if DISQUALIFIED.
 
         Mirrors Momentum ``core.tradeability.calculate_tradeability_filters``
-        (v5.0.12): fatal TR/prev_close > 30% in 63d; repeated downside
-        (low / SMA5(close)_t - 1) < -7% on >=4 of last 20 sessions.
+        (v5.0.15): fatal TR/prev_close > 30% in 63d; repeated downside
+        (low / MED3(close)_t - 1) < -7% on >=4 of last 20 sessions.
         """
         if df is None or df.empty:
             return True
@@ -68,9 +72,9 @@ class FMSCalculator:
 
         # Momentum divides by prev_close directly (zeros → inf/NaN, not bfilled).
         daily_true_range_vol = true_range / prev_close
-        # Momentum v5.0.12: repeated downside vs same-bar SMA5(close) (no shift).
-        ma5 = close.rolling(5, min_periods=5).mean()
-        daily_downside_risk = (low_fixed / ma5) - 1.0
+        # Momentum v5.0.15: repeated downside vs same-bar MED3(close) (no shift).
+        med3 = rolling_close_median(close, window=3)
+        daily_downside_risk = (low_fixed / med3) - 1.0
 
         extreme_days = daily_true_range_vol.tail(63)
         if (extreme_days > 0.30).any():

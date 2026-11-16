@@ -67,8 +67,8 @@ python -m pytest tests/test_accum_budget_tiers.py -q
 # Targeted: liquidity Group 2 (FMS bottom-half × Day-T mark KRW)
 python -m pytest tests/test_force_liquidate_group2.py -q
 
-# Targeted: tradeability −999 (Momentum v5.0.12 SMA5 downside)
-python -m pytest tests/test_tradeability_sma5.py -q
+# Targeted: tradeability −999 (Momentum v5.0.15 MED3 downside)
+python -m pytest tests/test_tradeability_med3.py -q
 
 # Targeted: hard −12% / trailing 3d Close median HWM
 python -m pytest tests/test_trailing_stop_hwm.py -q
@@ -87,3 +87,14 @@ A PR or local change touching business logic is done only when:
 - [ ] Harness or test covering the change exists under `tests/` or `scripts/`.
 - [ ] Harness runs green with **zero** network / yfinance usage.
 - [ ] Production dry-run (`run_simulation.bat`) is optional follow-up, not a substitute for isolation.
+
+## 7. Production vs harness boundary
+
+| Surface | Entry | Must not import |
+|---------|-------|-----------------|
+| CLI sim | `src/main.py`, `run_simulation.bat`, `run_full_simulation.bat` | `tests.*`, `scripts.setup_mock_*` |
+| Dashboard | `src/dashboard/app.py`, `run_dashboard.bat` | Mock fixtures / harness helpers |
+| Logic/engine | `src/logic/*`, `src/engine/*` | Hard-wired `DataFetcher`; inject storage/FX in tests |
+| Isolation | `tests/`, `tests/harness/`, `scripts/setup_mock_universe.py`, `scripts/run_harness_smoke.py` | Live yfinance |
+
+There is **no** `run_scan_batch.py` in this repo. Full harness inventory (what each pytest protects): **`DEVELOPMENT.md`**. Live axes checklist: **`docs/PRODUCTION_BASELINE.md`**.
