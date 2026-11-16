@@ -8,7 +8,11 @@ import os
 from src.logic.universe import UniverseSimulator
 from src.logic.analysis import FMSCalculator
 from src.logic.strategy import StrategyEngine, Position, Order, SignalType, PositionStatus, BuyLot
-from src.logic.currency import fx_rate_to_krw, has_bar_on, local_to_krw
+from src.logic.currency import (
+    fx_rate_to_krw,
+    fx_series_ready_for_ticker,
+    has_bar_on,
+)
 from src.logic.fms_fingerprint import fingerprint_metadata
 from src.logic.fms_features import PRODUCTION_FORMULA_ID
 from src.logic.entry_gate import EntryGateConfig
@@ -249,6 +253,8 @@ class Backtester:
 
             # Queue next-open decisions (fills on a later session with a bar)
             self._enqueue_next_open(next_open_orders)
+            # Rescue / force-liq may invalidate deferred holiday orders
+            self._reconcile_pending_with_positions()
 
             for t, p in self.positions.items():
                 if p.status == PositionStatus.LIQUIDATING and p.newly_liquidating:
@@ -282,9 +288,39 @@ class Backtester:
                     data_map[t] = df_slice
         return data_map
 
+    def _reconcile_pending_with_positions(self) -> None:
+        """
+        Doc §3 Rescue / §5: drop stale next-open orders that conflict with status.
+        - Pending SELL while ACCUMULATING (rescued) → cancel
+        - Pending BUY while LIQUIDATING → cancel
+        """
+        kept: List[Order] = []
+        for order in self._pending_orders:
+            if order.execution_price is not None:
+                kept.append(order)
+                continue
+            p = self.positions.get(order.ticker)
+            if order.signal_type == SignalType.SELL:
+                if p is None or p.status != PositionStatus.LIQUIDATING:
+                    continue
+                kept.append(order)
+            elif order.signal_type == SignalType.BUY:
+                if p is not None and p.status == PositionStatus.LIQUIDATING:
+                    continue
+                kept.append(order)
+            else:
+                kept.append(order)
+        self._pending_orders = kept
+
     def execute_orders(self, orders: List[Order], execute_date: pd.Timestamp):
-        # Guarantee that SELL orders are executed before BUY orders to free up cash
-        sorted_orders = sorted(orders, key=lambda o: 0 if o.signal_type == SignalType.SELL else 1)
+        # SELL before BUY; among BUYs higher FMS priority first (doc cash shortage).
+        sorted_orders = sorted(
+            orders,
+            key=lambda o: (
+                0 if o.signal_type == SignalType.SELL else 1,
+                -float(getattr(o, "priority", 0.0) or 0.0),
+            ),
+        )
         for order in sorted_orders:
             price = 0.0
             fx = fx_rate_to_krw(
@@ -310,11 +346,27 @@ class Backtester:
             
             if np.isnan(price) or price <= 0:
                  continue
+            if not fx_series_ready_for_ticker(
+                order.ticker, self._fx_usdkrw, self._fx_jpykrw, self._fx_hkdkrw
+            ):
+                logger.warning(
+                    f"FX series not loaded for {order.ticker} on {execute_date.date()}, "
+                    "skip fill (refuse 1:1 fallback)"
+                )
+                continue
+            if np.isnan(fx) or fx <= 0:
+                logger.warning(
+                    f"Missing/invalid FX for {order.ticker} on {execute_date.date()}, skip fill"
+                )
+                continue
 
             price_krw = price * fx
 
             # Handle Value-based Orders (target_value is KRW)
             if order.target_value is not None:
+                # Zero/negative budget must not buy (guards +90k 1-share fallback).
+                if order.signal_type == SignalType.BUY and order.target_value <= 0:
+                    continue
                 qty = int(order.target_value / price_krw) if price_krw > 0 else 0
                 if qty == 0 and order.signal_type == SignalType.BUY:
                     max_buy_price_krw = order.target_value + 90_000.0
@@ -323,7 +375,11 @@ class Backtester:
                     else:
                         qty = 0
                 elif qty == 0 and order.signal_type == SignalType.SELL:
-                    continue
+                    # Small-lot liquidation progress when 1 share ≥ target_value
+                    if order.ticker in self.positions and self.positions[order.ticker].shares > 0:
+                        qty = 1
+                    else:
+                        continue
                 order.quantity = qty
 
             if order.quantity == 0:

@@ -1,6 +1,6 @@
 # Production baseline (what is actually applied)
 
-**Last confirmed:** 2026-11-16 (hard stop −12%; trailing = prior-day 3d Close median).
+**Last confirmed:** 2026-11-16 (v1.13.13: audit parity — slots, Group1, SELL≥1, −999 budget, rescue pending).
 
 This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab sessions under `logs/fms_lab/` are **experiments only** until Gate E promote.
 
@@ -8,7 +8,7 @@ This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab s
 
 | Axis | Value | SSOT |
 |------|--------|------|
-| App version | `v1.13.11` | [`src/metadata.py`](../src/metadata.py) |
+| App version | `v1.13.13` | [`src/metadata.py`](../src/metadata.py) |
 | FMS formula | `alive_pullback_v5` | [`src/logic/fms_features.py`](../src/logic/fms_features.py) `PRODUCTION_FORMULA_ID` |
 | FMS params session | `cal_fms_20260730_190637` | same file `PRODUCTION_SESSION_ID` / `PRODUCTION_ALIVE_PULLBACK_PARAMS` |
 | Tradeability (−999) | TR/prev_close>30% (63d); **SMA5** downside <-7% ≥4/20d (Momentum v5.0.12) | [`src/logic/analysis.py`](../src/logic/analysis.py); version `tr_v2_tr30_sma5_dd07x4` |
@@ -45,8 +45,8 @@ python -c "from src.logic.fms_features import PRODUCTION_FORMULA_ID, PRODUCTION_
 
 Expected: `alive_pullback_v5` · `cal_fms_20260730_190637` · `gate_vol_cap` · `20` · `0.88` · `3`.
 
-Budget tiers (FMS → 300k / 200k / 0), Group 2 mark-KRW, and stops:
+Budget tiers (FMS → 300k / 200k / 0), Group 2 mark-KRW, stops, zero-budget, audit parity:
 
 ```text
-python -m pytest tests/test_accum_budget_tiers.py tests/test_force_liquidate_group2.py tests/test_trailing_stop_hwm.py -q
+python -m pytest tests/test_accum_budget_tiers.py tests/test_force_liquidate_group2.py tests/test_trailing_stop_hwm.py tests/test_zero_budget_buy.py tests/test_audit_parity_fixes.py -q
 ```

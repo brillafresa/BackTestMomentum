@@ -89,14 +89,9 @@ def test_positive_fms_no_longer_enough_alone_for_200k():
     assert engine._get_target_value("WEAK_POS", fms, ranks, {"PEER", "WEAK_POS"}) == 0.0
 
 
-def test_outside_top10_unknown_ticker_without_fms_row_uses_default_cohort():
-    """Ticker missing from FMS frame still forms a 1-name cohort via default -999.
-
-    Defensive ``if not vals`` → 0 remains for the unreachable empty-vals path;
-    practical missing-row case is self-median → 200k (unchanged rank/cohort math).
-    """
+def test_outside_top10_unknown_ticker_without_fms_row_gets_zero():
+    """Missing FMS row defaults to -999 → never a positive daily buy budget."""
     fms = _fms({"PEER": 10.0})
     ranks = _ranks(fms)
     engine = StrategyEngine()
-    # ORPHAN not in frame → fms_val default -999, alone in cohort → median -999 → 200k
-    assert engine._get_target_value("ORPHAN", fms, ranks, set()) == 200_000.0
+    assert engine._get_target_value("ORPHAN", fms, ranks, set()) == 0.0

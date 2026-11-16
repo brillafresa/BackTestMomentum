@@ -50,6 +50,7 @@ class Order:
     execution_price: Optional[float] = None
     target_value: Optional[float] = None # For dynamic value-based execution (KRW)
     reference_3d_median: Optional[float] = None # For resetting trailing stop limit
+    priority: float = 0.0  # Higher FMS first when cash is short at fill time
 
 class StrategyEngine:
     # Combined-rank gate: candidate must be ≤ this FMS rank among
@@ -95,17 +96,52 @@ class StrategyEngine:
             return False
         return bool((tail_close < tail_sma).all())
 
-    def prior_day_3d_median(self, df: pd.DataFrame) -> float:
-        """Prior-session 3-day Close median (excludes Day-T) for trailing activation/HWM."""
+    def prior_day_3d_median(
+        self,
+        df: pd.DataFrame,
+        on_or_after: Optional[pd.Timestamp] = None,
+    ) -> float:
+        """
+        Prior-session 3-day Close median (excludes Day-T) for trailing activation/HWM.
+        When ``on_or_after`` is set (first lot date), only post-entry closes are used.
+        """
         if df is None or len(df) < 2:
             return np.nan
         closes = df["Close"].astype(float)
         prior = closes.iloc[:-1]
+        if on_or_after is not None:
+            start = pd.Timestamp(on_or_after).normalize()
+            idx = pd.DatetimeIndex(prior.index).normalize()
+            prior = prior.loc[idx >= start]
         if len(prior) < 1:
             return np.nan
         w = self.TRAIL_MEDIAN_WINDOW
         window = prior.iloc[-w:] if len(prior) >= w else prior
         return float(window.median())
+
+    @staticmethod
+    def _first_entry_date(p: Position) -> Optional[pd.Timestamp]:
+        if not p.lots:
+            return None
+        return min(pd.Timestamp(lot.date) for lot in p.lots)
+
+    def _accumulating_slot_count(
+        self,
+        positions: Dict[str, Position],
+        new_buys: Optional[List[str]] = None,
+        positions_to_close_intraday: Optional[List[str]] = None,
+    ) -> int:
+        """ACCUM slots: held ACCUM excluding intraday full exits + same-day unheld admits."""
+        closed = set(positions_to_close_intraday or [])
+        n = sum(
+            1
+            for t, p in positions.items()
+            if p.status == PositionStatus.ACCUMULATING and t not in closed
+        )
+        for t in new_buys or []:
+            if t not in positions:
+                n += 1
+        return n
 
     def _share_price_krw(
         self,
@@ -158,6 +194,10 @@ class StrategyEngine:
             fms_val = float(universe_fms.loc[ticker, "FMS"])
             rank = float(ranks.get(ticker, 9999))
 
+        # Tradeability penalty: never positive daily buy (incl. top-10 / median ties).
+        if fms_val <= -999.0 or (fms_val != fms_val):
+            return 0.0
+
         if rank <= 10:
             return 300_000.0
 
@@ -165,12 +205,18 @@ class StrategyEngine:
         vals = []
         for t in cohort:
             if t in universe_fms.index:
-                vals.append(float(universe_fms.loc[t, "FMS"]))
+                v = float(universe_fms.loc[t, "FMS"])
             elif t == ticker:
-                vals.append(float(fms_val))
+                v = float(fms_val)
+            else:
+                continue
+            if v == v:  # drop NaN
+                vals.append(v)
         if not vals:
             return 0.0
         median = float(np.median(vals))
+        if median != median:
+            return 0.0
         if fms_val >= median:
             return 200_000.0
         return 0.0
@@ -288,11 +334,13 @@ class StrategyEngine:
 
         fms_col = universe_fms["FMS"]
         # Working set of tickers treated as ACCUMULATING for combined ranking
+        # (include prior same-day admits; exclude intraday hard-stopped names).
+        closed = set(positions_to_close_intraday)
         accum_set = {
             t
             for t, p in positions.items()
-            if p.status == PositionStatus.ACCUMULATING
-        }
+            if p.status == PositionStatus.ACCUMULATING and t not in closed
+        } | set(new_buys)
 
         ordered = universe_fms.sort_values("FMS", ascending=False)
         for cand in ordered.index.tolist():
@@ -351,20 +399,25 @@ class StrategyEngine:
                 continue
 
             if p is not None and p.status == PositionStatus.LIQUIDATING:
+                # Restart to ACCUM even when tv=0 (hold/monitor, no buy).
                 p.status = PositionStatus.ACCUMULATING
                 p.liquidation_days_passed = 0
                 p.newly_liquidating = False
                 p.liquidation_start_shares = 0
                 p.liquidation_start_total_val = 0.0
-                if cand not in potential_buys:
+                if tv > 0 and cand not in potential_buys:
                     potential_buys.append(cand)
                     buy_capital_needed += tv
+                accum_set.add(cand)
+                remaining_spots -= 1
             else:
+                # Unheld: only open a slot when there is a positive buy budget.
+                if tv <= 0:
+                    continue
                 new_buys.append(cand)
                 buy_capital_needed += tv
-
-            accum_set.add(cand)
-            remaining_spots -= 1
+                accum_set.add(cand)
+                remaining_spots -= 1
         return buy_capital_needed
 
     def get_orders(self, 
@@ -410,47 +463,50 @@ class StrategyEngine:
                     )
                     continue
 
-                prior_3d_median = self.prior_day_3d_median(df)
+                entry_dt = self._first_entry_date(p)
+                prior_3d_median = self.prior_day_3d_median(df, on_or_after=entry_dt)
                 if np.isnan(prior_3d_median):
-                    w = self.TRAIL_MEDIAN_WINDOW
-                    if len(df) >= w:
-                        prior_3d_median = float(df["Close"].iloc[-w:].median())
-                    else:
-                        prior_3d_median = float(day_close)
+                    # Not enough post-entry history yet — do not arm/update from pre-entry.
+                    prior_3d_median = np.nan
 
                 # 2. Trailing Stop — activation uses prior-day 3d Close median (doc §3.C)
-                is_active = prior_3d_median >= p.avg_price * self.TRAIL_ACTIVATION_MULT
+                if not np.isnan(prior_3d_median):
+                    is_active = prior_3d_median >= p.avg_price * self.TRAIL_ACTIVATION_MULT
 
-                if is_active and p.highest_3d_median > 0:
-                    trail_stop_price = p.highest_3d_median * self.TRAIL_TRIGGER_MULT
-                    if day_low <= trail_stop_price:
-                        exec_price = day_open if day_open < trail_stop_price else trail_stop_price
-                        qty_to_sell = int(p.shares * 0.5)
-                        if qty_to_sell > 0:
-                            orders.append(
-                                Order(
-                                    p.ticker,
-                                    SignalType.SELL,
-                                    qty_to_sell,
-                                    reason="TRAILING_STOP_HALF_m",
-                                    execution_price=exec_price,
-                                    reference_3d_median=prior_3d_median,
+                    if is_active and p.highest_3d_median > 0:
+                        trail_stop_price = p.highest_3d_median * self.TRAIL_TRIGGER_MULT
+                        if day_low <= trail_stop_price:
+                            exec_price = (
+                                day_open if day_open < trail_stop_price else trail_stop_price
+                            )
+                            # 50%; at least 1 share so 1-lot positions can exit
+                            qty_to_sell = max(1, int(p.shares * 0.5))
+                            qty_to_sell = min(qty_to_sell, p.shares)
+                            if qty_to_sell > 0:
+                                orders.append(
+                                    Order(
+                                        p.ticker,
+                                        SignalType.SELL,
+                                        qty_to_sell,
+                                        reason="TRAILING_STOP_HALF_m",
+                                        execution_price=exec_price,
+                                        reference_3d_median=prior_3d_median,
+                                    )
                                 )
-                            )
-                            blocked_from_buy.add(p.ticker)
-                            intraday_proceeds_krw += self._krw_value(
-                                p.ticker,
-                                qty_to_sell,
-                                exec_price,
-                                date,
-                                fx_usdkrw,
-                                fx_jpykrw,
-                                fx_hkdkrw,
-                            )
+                                blocked_from_buy.add(p.ticker)
+                                intraday_proceeds_krw += self._krw_value(
+                                    p.ticker,
+                                    qty_to_sell,
+                                    exec_price,
+                                    date,
+                                    fx_usdkrw,
+                                    fx_jpykrw,
+                                    fx_hkdkrw,
+                                )
 
-                if p.ticker not in positions_to_close_intraday:
-                    if prior_3d_median > p.highest_3d_median:
-                        p.highest_3d_median = prior_3d_median
+                    if p.ticker not in positions_to_close_intraday:
+                        if prior_3d_median > p.highest_3d_median:
+                            p.highest_3d_median = prior_3d_median
         
         buy_capital_needed = 0.0
         potential_buys = []
@@ -506,10 +562,12 @@ class StrategyEngine:
         )
 
         # 4. Entry Signals (New Buys under Max positions cap)
-        accumulating_count = sum(1 for p in positions.values() if p.status == PositionStatus.ACCUMULATING)
-        remaining_spots = self.max_positions - accumulating_count
         new_buys: List[str] = []
-        
+        accumulating_count = self._accumulating_slot_count(
+            positions, new_buys, positions_to_close_intraday
+        )
+        remaining_spots = self.max_positions - accumulating_count
+
         buy_capital_needed = self._append_new_entries(
             universe_fms,
             positions,
@@ -526,114 +584,137 @@ class StrategyEngine:
             fx_jpykrw,
             fx_hkdkrw,
         )
-        accumulating_count = sum(1 for p in positions.values() if p.status == PositionStatus.ACCUMULATING)
+        accumulating_count = self._accumulating_slot_count(
+            positions, new_buys, positions_to_close_intraday
+        )
 
         # Liquidity check: force holdings into LIQUIDATING (midpoint, then FMS bottom-half by mark KRW)
         current_projected_cash = cash_balance + intraday_proceeds_krw
-        
+
         for ticker, p in positions.items():
             if ticker in positions_to_close_intraday:
-                continue 
-            
+                continue
+
             if p.status == PositionStatus.LIQUIDATING:
-                 df = data_map.get(ticker)
-                 curr_price = df['Close'].iloc[-1] if df is not None else 0
-                 curr_val = self._krw_value(
-                     ticker, p.shares, curr_price, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
-                 )
-                 start_val = p.liquidation_start_total_val or curr_val
-                 
-                 proceeds = 0.0
-                 if start_val <= 1000000:
-                     if curr_val < 200000: proceeds = curr_val
-                     else: proceeds = 200000.0
-                 else:
-                     # Large: ~1/20 of current mark as proxy for projected daily slice
-                     proceeds = curr_val / 20.0
-                     
-                 current_projected_cash += proceeds
+                df = data_map.get(ticker)
+                curr_price = df["Close"].iloc[-1] if df is not None else 0
+                curr_val = self._krw_value(
+                    ticker, p.shares, curr_price, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
+                )
+                start_val = p.liquidation_start_total_val or curr_val
+                start_shares = p.liquidation_start_shares or p.shares
+
+                proceeds = 0.0
+                if start_val <= 1_000_000:
+                    # Small: 200k slice (engine may sell 1 share if Open > 200k)
+                    proceeds = curr_val if curr_val < 200_000 else 200_000.0
+                else:
+                    # Large: match scheduled ceil(start_shares/20) × Day-T mark
+                    daily_qty = max(1, int(np.ceil(start_shares / 20.0)))
+                    proceeds = self._krw_value(
+                        ticker, daily_qty, curr_price, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
+                    )
+
+                current_projected_cash += proceeds
 
         is_short_cash = current_projected_cash < buy_capital_needed
         is_full = accumulating_count >= self.max_positions
-        
-        if (is_short_cash or is_full) and len(potential_buys) > 0:
+
+        # Run when cash-short or full — not gated on potential_buys alone (new_buys matter).
+        if is_short_cash or is_full:
+            # Group 1 / cand_info: ALL ACCUM (doc §3.C), not only potential_buys
             cand_info = []
-            for ticker in potential_buys:
+            for ticker, p in positions.items():
+                if p.status != PositionStatus.ACCUMULATING:
+                    continue
+                if ticker in positions_to_close_intraday or ticker in blocked_from_buy:
+                    continue
                 df = data_map.get(ticker)
                 if df is None or len(df) == 0:
                     continue
-                close = df['Close'].iloc[-1]
-                ema50 = self.calculate_ema(df['Close'], 50)
-                ema20 = self.calculate_ema(df['Close'], 20)
-                
+                close = df["Close"].iloc[-1]
+                ema50 = self.calculate_ema(df["Close"], 50)
+                ema20 = self.calculate_ema(df["Close"], 20)
+
                 if len(df) >= 21:
-                    r1m = (close / df['Close'].iloc[-21]) - 1.0
+                    r1m = (close / df["Close"].iloc[-21]) - 1.0
                 else:
-                    r1m = (close / df['Close'].iloc[0]) - 1.0
-                    
+                    r1m = (close / df["Close"].iloc[0]) - 1.0
+
                 fms_val = -999.0
                 if ticker in universe_fms.index:
-                    fms_val = universe_fms.loc[ticker, 'FMS']
-                    
-                cand_info.append({
-                    'ticker': ticker,
-                    'price': close,
-                    'ema50': ema50,
-                    'ema20': ema20,
-                    'r1m': r1m,
-                    'fms': fms_val
-                })
-                
+                    fms_val = universe_fms.loc[ticker, "FMS"]
+
+                cand_info.append(
+                    {
+                        "ticker": ticker,
+                        "price": close,
+                        "ema50": ema50,
+                        "ema20": ema20,
+                        "r1m": r1m,
+                        "fms": fms_val,
+                    }
+                )
+
             liquidated_count = 0
-            
+
             def _force_liquidate(c: dict) -> None:
                 nonlocal liquidated_count, accumulating_count, buy_capital_needed, current_projected_cash
-                tick = c['ticker']
+                tick = c["ticker"]
                 p = positions[tick]
+                if p.status != PositionStatus.ACCUMULATING:
+                    return
                 p.status = PositionStatus.LIQUIDATING
                 p.newly_liquidating = True
-                accumulating_count -= 1
                 p.liquidation_start_total_val = self._krw_value(
-                    tick, p.shares, c['price'], date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
+                    tick, p.shares, c["price"], date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
                 )
                 p.liquidation_start_shares = p.shares
                 p.liquidation_days_passed = 0
-                
+
                 if tick in potential_buys:
                     potential_buys.remove(tick)
                     accum_now = {
                         t
                         for t, pos in positions.items()
                         if pos.status == PositionStatus.ACCUMULATING
-                    }
+                        and t not in positions_to_close_intraday
+                    } | set(new_buys)
                     buy_capital_needed -= self._get_target_value(
                         tick, universe_fms, fms_ranks, accum_now | {tick}
                     )
-                    
+
                 curr_val = self._krw_value(
-                    tick, p.shares, c['price'], date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
+                    tick, p.shares, c["price"], date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
                 )
                 start_val = p.liquidation_start_total_val or curr_val
+                start_shares = p.liquidation_start_shares or p.shares
                 if start_val <= 1_000_000:
-                    proceeds = curr_val if curr_val < 200000 else 200000.0
+                    proceeds = curr_val if curr_val < 200_000 else 200_000.0
                 else:
-                    proceeds = curr_val / 20.0
+                    daily_qty = max(1, int(np.ceil(start_shares / 20.0)))
+                    proceeds = self._krw_value(
+                        tick, daily_qty, c["price"], date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
+                    )
                 current_projected_cash += proceeds
                 liquidated_count += 1
+                accumulating_count = self._accumulating_slot_count(
+                    positions, new_buys, positions_to_close_intraday
+                )
 
             # Group 1: Midpoint Breach (Day-T close vs EMA midpoint)
             group1_cands = []
             for c in cand_info:
-                if np.isnan(c['ema50']) or np.isnan(c['ema20']):
+                if np.isnan(c["ema50"]) or np.isnan(c["ema20"]):
                     continue
-                midpoint = (c['ema50'] + c['ema20']) / 2.0
-                if c['fms'] <= -999.0 and c['price'] > midpoint:
+                midpoint = (c["ema50"] + c["ema20"]) / 2.0
+                if c["fms"] <= -999.0 and c["price"] > midpoint:
                     continue
-                if c['price'] < midpoint:
+                if c["price"] < midpoint:
                     group1_cands.append(c)
-            
-            group1_cands.sort(key=lambda x: x['r1m'])
-            
+
+            group1_cands.sort(key=lambda x: x["r1m"])
+
             for c in group1_cands:
                 is_short_cash = current_projected_cash < buy_capital_needed
                 is_full = accumulating_count >= self.max_positions
@@ -642,10 +723,8 @@ class StrategyEngine:
                 if liquidated_count >= 10:
                     break
                 _force_liquidate(c)
-                cand_info.remove(c)
-                
+
             # Group 2: FMS bottom-half ACCUM by Day-T mark KRW ascending
-            # (separate pool — bottom-half often has tv=0 and is not in potential_buys)
             is_short_cash = current_projected_cash < buy_capital_needed
             is_full = accumulating_count >= self.max_positions
             if (is_short_cash or is_full) and liquidated_count < 10:
@@ -653,17 +732,20 @@ class StrategyEngine:
                     t
                     for t, pos in positions.items()
                     if pos.status == PositionStatus.ACCUMULATING
+                    and t not in positions_to_close_intraday
                 }
                 cohort_vals: List[float] = []
                 for t in accum_g2:
                     if t in universe_fms.index:
-                        cohort_vals.append(float(universe_fms.loc[t, "FMS"]))
+                        v = float(universe_fms.loc[t, "FMS"])
+                        if v == v:
+                            cohort_vals.append(v)
                 cohort_median = (
                     float(np.median(cohort_vals)) if cohort_vals else float("-inf")
                 )
                 group2_cands = []
                 for t in sorted(accum_g2):
-                    if t in positions_to_close_intraday or t in blocked_from_buy:
+                    if t in blocked_from_buy:
                         continue
                     df = data_map.get(t)
                     if df is None or len(df) == 0:
@@ -691,6 +773,9 @@ class StrategyEngine:
                     _force_liquidate(c)
 
             # Same-day slot replace: refill new entries into freed spots
+            accumulating_count = self._accumulating_slot_count(
+                positions, new_buys, positions_to_close_intraday
+            )
             remaining_spots = self.max_positions - accumulating_count
             buy_capital_needed = self._append_new_entries(
                 universe_fms,
@@ -754,22 +839,42 @@ class StrategyEngine:
             t
             for t, pos in positions.items()
             if pos.status == PositionStatus.ACCUMULATING
+            and t not in positions_to_close_intraday
         } | set(new_buys)
+        seen_buy: set = set()
         for ticker in potential_buys + new_buys:
-            if ticker in blocked_from_buy:
+            if ticker in seen_buy:
+                continue
+            seen_buy.add(ticker)
+            if ticker in blocked_from_buy or ticker in positions_to_close_intraday:
                 continue
             if ticker in positions and positions[ticker].status == PositionStatus.LIQUIDATING:
                 continue
-            
+
             tv = self._get_target_value(
                 ticker, universe_fms, fms_ranks, accum_for_budget
             )
+            # Cohort median can rise after same-day admits; never emit tv<=0 BUY
+            # (fill path used to treat 0 as +90k → 1-share buys under 90k KRW).
+            if tv <= 0:
+                continue
             fms_val = -999.0
             if len(universe_fms) > 0 and ticker in universe_fms.index:
-                fms_val = universe_fms.loc[ticker, 'FMS']
-                
-            buy_orders_temp.append((fms_val, Order(ticker, SignalType.BUY, 0, target_value=tv)))
-            
+                fms_val = float(universe_fms.loc[ticker, "FMS"])
+
+            buy_orders_temp.append(
+                (
+                    fms_val,
+                    Order(
+                        ticker,
+                        SignalType.BUY,
+                        0,
+                        target_value=tv,
+                        priority=float(fms_val),
+                    ),
+                )
+            )
+
         buy_orders_temp.sort(key=lambda x: x[0], reverse=True)
         for _, order in buy_orders_temp:
             orders.append(order)

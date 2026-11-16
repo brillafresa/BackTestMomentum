@@ -43,7 +43,11 @@ def _accum(ticker: str) -> Position:
 
 
 def test_empty_book_admits_at_most_20_by_combined_rank():
-    """Empty ACCUMULATING book → up to 20 highest-FMS non-accum may enter."""
+    """
+    Empty ACCUMULATING book → up to 20 highest-FMS non-accum may enter.
+    BUY orders only for positive daily budget (cohort top half); bottom half
+    of the admit cohort correctly gets tv=0 and must not appear as buys.
+    """
     scores = {f"T{i:02d}": float(100 - i) for i in range(1, 31)}
     fms = _fms(scores)
     data_map = {t: _ohlcv() for t in scores}
@@ -52,15 +56,20 @@ def test_empty_book_admits_at_most_20_by_combined_rank():
     orders = engine.get_orders(day, {}, fms, data_map, cash_balance=1e12)
     buy_tickers = {o.ticker for o in orders if o.signal_type == SignalType.BUY}
     assert "T01" in buy_tickers
-    assert "T20" in buy_tickers
+    # T01..T20 admit cohort median ≈ 89.5 → T01..T10 buy; T11..T20 tv=0
+    assert "T10" in buy_tickers
+    assert "T11" not in buy_tickers
+    assert "T20" not in buy_tickers
     assert "T21" not in buy_tickers
     assert "T30" not in buy_tickers
+    assert buy_tickers <= {f"T{i:02d}" for i in range(1, 21)}
 
 
 def test_combined_rank_blocks_weak_candidates_when_book_already_strong():
     """
     Hold T01..T05 (best FMS). Combined top-20 fills with T06..T20 only;
     T21+ cannot enter even though they are top-20 of the non-accum pool alone.
+    Buys require tv>0 (cohort top half among ACCUM ∪ admits).
     """
     scores = {f"T{i:02d}": float(100 - i) for i in range(1, 30)}
     fms = _fms(scores)
@@ -71,7 +80,8 @@ def test_combined_rank_blocks_weak_candidates_when_book_already_strong():
     orders = engine.get_orders(day, positions, fms, data_map, cash_balance=1e12)
     buy_tickers = {o.ticker for o in orders if o.signal_type == SignalType.BUY}
     assert "T06" in buy_tickers
-    assert "T20" in buy_tickers
+    assert "T10" in buy_tickers
+    assert "T20" not in buy_tickers  # admitted rank OK but ACCUM cohort bottom half
     assert "T21" not in buy_tickers
     assert "T25" not in buy_tickers
 

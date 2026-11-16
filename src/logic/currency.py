@@ -46,6 +46,8 @@ def fx_rate_to_krw(
         series = fx_usdkrw
 
     if series is None or series.empty:
+        # Decision-path fallback (FMS/strategy marks). Fill path must refuse
+        # foreign 1:1 sizing via Backtester when the FX series was never loaded.
         return 1.0
 
     asof = pd.Timestamp(asof)
@@ -59,6 +61,25 @@ def fx_rate_to_krw(
     if rate != rate or rate <= 0:  # NaN check
         return 1.0
     return rate
+
+
+def fx_series_ready_for_ticker(
+    ticker: str,
+    fx_usdkrw: Optional[pd.Series],
+    fx_jpykrw: Optional[pd.Series],
+    fx_hkdkrw: Optional[pd.Series],
+) -> bool:
+    """False when a non-KR fill would silently use the 1.0 fallback."""
+    region = symbol_region(ticker)
+    if region == "KOR":
+        return True
+    if region == "USA":
+        return fx_usdkrw is not None and not fx_usdkrw.empty
+    if region == "JPN":
+        return fx_jpykrw is not None and not fx_jpykrw.empty
+    if region == "HKG":
+        return fx_hkdkrw is not None and not fx_hkdkrw.empty
+    return fx_usdkrw is not None and not fx_usdkrw.empty
 
 
 def local_to_krw(

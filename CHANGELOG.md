@@ -4,6 +4,32 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.13.13] - 2026-11-16
+
+### Fixed
+- **Small-lot SELL deadlock**: value-target liquidation with Open ≥ 200k KRW now sells **≥1 share** (was `qty=0` skip).
+- **Slot accounting**: ACCUM slot count excludes intraday hard-stops and includes same-day unheld `new_buys`; second-pass admits keep prior admits in the combined rank set.
+- **Liquidity Group 1**: midpoint-breach pool is **all ACCUM** (not only `potential_buys` / tv>0).
+- **Force-liquidate trigger**: no longer requires `potential_buys > 0`; continues while cash-short or full up to 10/day with recount after each eviction.
+- **Trailing HWM**: prior-day 3d median uses **post-entry** closes only; 1-share trail sells that share.
+- **Rescue / pending**: cancel deferred next-open SELL after rescue (and BUY if now LIQUIDATING).
+- **FMS −999 budget**: penalty names never get 200k/300k (incl. top-10 / median-tie).
+- **Fill FX**: refuse non-KR fills when the FX series was never loaded (no silent 1:1 sizing at execution).
+- **Cash priority at fill**: BUY batch ordered by FMS `priority` after SELLs.
+
+### Verification (harness)
+- `python -m pytest tests/test_audit_parity_fixes.py -q`
+- Full isolation suite: `python -m pytest tests/ -q`
+
+## [v1.13.12] - 2026-11-16
+
+### Fixed
+- **Strategy / Engine (zero-budget BUY)**: Recomputed ACCUM cohort median could emit `target_value=0` buys; fill logic then treated `qty=0` as the +90k **1-share** exception whenever Open ≤ 90,000 KRW (dashboard sub-100k fills). Now: skip BUY when `tv<=0` at order gen; unheld admits require `tv>0`; engine refuses `target_value<=0` buys. Positive budget +90k 1-share path unchanged.
+
+### Verification (harness)
+- `python -m pytest tests/test_zero_budget_buy.py -q`
+- Full isolation suite: `python -m pytest tests/ -q`
+
 ## [v1.13.11] - 2026-11-16
 
 ### Changed

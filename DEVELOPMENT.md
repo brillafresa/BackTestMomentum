@@ -32,12 +32,18 @@ There is **no** `run_scan_batch.py` in this repo; production batch entrypoints a
 | Tradeability −999 (SMA5) | Momentum v5.0.12 downside vs SMA5(close) | `pytest tests/test_tradeability_sma5.py -q` |
 | New-entry Top20 + entry gate | Combined FMS rank + `gate_vol_cap` | `test_new_entry_top20.py`, `test_entry_gate.py`, `test_strategy_entry_gate.py` |
 | Hard / trailing stops | −12% hard; prior-day 3d Close median trail HWM | `test_trailing_stop_hwm.py`, `test_strategy_doc_parity.py` |
+| Zero-budget BUY guard | `tv<=0` must not emit/fill 1-share (+90k) buys | `test_zero_budget_buy.py` |
+| Audit parity pack | slots/hard-stop, Group1 all-ACCUM, SELL≥1, −999, rescue pending, trail post-entry | `test_audit_parity_fixes.py` |
 | Doc parity / FX / holidays | Rescue, liquidation slices, T+1, trail activation | `test_strategy_doc_parity.py`, `test_backtest_validity.py` |
 | FMS v5 `alive_pullback` | Frozen params, golden, reference-invariance | `test_fms_alive_pullback.py`, `test_fms_params_inject.py` |
 | FMS lab / L2–L3 formulas | Session budgets, panel smoke, formula finite scores | `test_fms_lab_smoke.py`, `test_fms_l2_formulas.py`, `test_fms_l3_formulas.py` |
 | Entry autopsy | Hard≤30d vs survivor feature deltas | `test_fms_entry_autopsy.py` + `scripts/fms_entry_autopsy.py` |
 | Universe / HK / as-of | Screens, native calendar, FX scale | `test_universe_isolation.py`, `test_hk_and_native_asof.py`, `test_momentum_parity_audit.py` |
 | E2E smoke (mock) | Mini backtest without API | `scripts/setup_mock_universe.py` then `scripts/run_harness_smoke.py` |
+
+**2026-11-16 (v1.13.13):** Doc/code audit parity (slots, Group1 pool, small-lot SELL, −999 budget, rescue pending cancel, post-entry trail HWM). Harness: `test_audit_parity_fixes.py`.
+
+**2026-11-16 (v1.13.12):** Zero ACCUM budget must not buy (fixes sub-100k 1-share fills). Harness: `test_zero_budget_buy.py`.
 
 **2026-11-16 (v1.13.11):** Hard stop → **−12%** (`×0.88`); trailing reference → **prior-day 3d Close median** (was 5d SMA). Harness: `test_trailing_stop_hwm.py`.
 
