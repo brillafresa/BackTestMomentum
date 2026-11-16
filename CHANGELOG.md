@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.13.11] - 2026-11-16
+
+### Changed
+- **Strategy (Hard Stop)**: Threshold **−12%** (`avg × 0.88`); was −7% (`× 0.93`). Gap-fill still `min(Open, stop)`.
+- **Strategy (Trailing Stop)**: Reference series is **prior-day 3-day Close median** (was prior-day 5d SMA). Activation still +7% vs avg; trigger still −7% vs HWM; half-sell + FIFO avg; HWM reset uses attached median (`reference_3d_median` / `highest_3d_median`), not execution price. Post-trail hard stop uses the same −12% rule.
+- **Docs / harness**: `STRATEGY_DESCRIPTION.md`, README, `.cursorrules`, `HARNESS_RULES.md`, `docs/PRODUCTION_BASELINE.md`, `DEVELOPMENT.md`; `tests/test_trailing_stop_hwm.py`, `tests/test_strategy_doc_parity.py`.
+
+### Removed
+- Unused `StrategyEngine.calculate_sma` (dead after trailing switched off 5d SMA helpers; trend exit uses rolling SMA inline).
+
+### Verification (harness)
+- Stops contract (−12% hard · 3d median trail · HWM attach): `python -m pytest tests/test_trailing_stop_hwm.py -q`
+- Doc-parity activation vs stale HWM: `python -m pytest tests/test_strategy_doc_parity.py -q`
+- Full isolation suite: `python -m pytest tests/ -q`
+
 ## [v1.13.10] - 2026-10-05
 
 ### Changed

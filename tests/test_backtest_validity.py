@@ -86,7 +86,7 @@ def test_trailing_half_blocks_same_day_rebuy():
         shares=100,
         avg_price=50.0,
         total_invested=5000.0,
-        highest_5d_ma=120.0,
+        highest_3d_median=120.0,
         status=PositionStatus.ACCUMULATING,
     )
     fms = pd.DataFrame({"FMS": [5.0]}, index=["MOCKA"])
@@ -114,7 +114,7 @@ def test_small_liquidation_increments_days_passed():
         shares=5,
         avg_price=40.0,  # hard-stop well below day_low so liquidation path runs
         total_invested=200.0,
-        highest_5d_ma=100.0,
+        highest_3d_median=100.0,
         status=PositionStatus.LIQUIDATING,
         liquidation_start_shares=5,
         liquidation_start_total_val=500.0,
@@ -154,7 +154,7 @@ def test_force_liquidate_reduces_buy_capital_needed():
             shares=10,
             avg_price=100.0,
             total_invested=1000.0,
-            highest_5d_ma=100.0,
+            highest_3d_median=100.0,
             status=PositionStatus.ACCUMULATING,
         ),
         "WEAKB": Position(
@@ -162,7 +162,7 @@ def test_force_liquidate_reduces_buy_capital_needed():
             shares=10,
             avg_price=100.0,
             total_invested=1000.0,
-            highest_5d_ma=100.0,
+            highest_3d_median=100.0,
             status=PositionStatus.ACCUMULATING,
         ),
     }
@@ -199,7 +199,7 @@ def test_hard_stop_proceeds_count_toward_liquidity():
             shares=100,
             avg_price=200.0,  # hard stop at 186; low=50
             total_invested=20000.0,
-            highest_5d_ma=100.0,
+            highest_3d_median=100.0,
             status=PositionStatus.ACCUMULATING,
         ),
         "KEEPME": Position(
@@ -207,7 +207,7 @@ def test_hard_stop_proceeds_count_toward_liquidity():
             shares=10,
             avg_price=100.0,
             total_invested=1000.0,
-            highest_5d_ma=100.0,
+            highest_3d_median=100.0,
             status=PositionStatus.ACCUMULATING,
         ),
     }
@@ -289,7 +289,7 @@ def test_holiday_defers_open_fill_but_allows_status_decision():
         shares=20,
         avg_price=100.0,
         total_invested=2000.0,
-        highest_5d_ma=100.0,
+        highest_3d_median=100.0,
         status=PositionStatus.ACCUMULATING,
     )
     engine = StrategyEngine()

@@ -300,7 +300,7 @@ def build_events(rows: List[Dict[str, Any]], prices: PriceCache) -> pd.DataFrame
                     if avg is None or avg <= 0:
                         avg = float(h.get("avg_price") or 0.0) or None
             if (avg is None or avg <= 0) and exit_px > 0:
-                avg = exit_px / 0.93
+                avg = exit_px / 0.88  # hard stop = avg * 0.88 (−12%)
             # Prefer prior invested; else shares * exit * fx
             invested = float(h.get("invested") or 0.0)
             if invested <= 0 and shares > 0 and exit_px > 0:

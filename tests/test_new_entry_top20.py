@@ -37,7 +37,7 @@ def _accum(ticker: str) -> Position:
         shares=10,
         avg_price=40.0,
         total_invested=400.0,
-        highest_5d_ma=40.0,
+        highest_3d_median=40.0,
         status=PositionStatus.ACCUMULATING,
     )
 
@@ -115,7 +115,7 @@ def test_liquidating_can_restart_if_combined_top20():
             shares=10,
             avg_price=40.0,
             total_invested=400.0,
-            highest_5d_ma=40.0,
+            highest_3d_median=40.0,
             status=PositionStatus.LIQUIDATING,
             liquidation_start_shares=10,
             liquidation_start_total_val=500_000.0,

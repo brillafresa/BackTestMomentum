@@ -57,7 +57,7 @@ def _accum(ticker: str, shares: int = 10, avg: float = 50.0) -> Position:
         shares=shares,
         avg_price=avg,
         total_invested=avg * shares,
-        highest_5d_ma=avg,
+        highest_3d_median=avg,
         status=PositionStatus.ACCUMULATING,
     )
 
@@ -75,7 +75,7 @@ def test_large_lot_sells_at_least_one_share_when_start_shares_lt_20():
         shares=10,
         avg_price=200_000.0,
         total_invested=2_000_000.0,
-        highest_5d_ma=200_000.0,
+        highest_3d_median=200_000.0,
         status=PositionStatus.LIQUIDATING,
         liquidation_start_shares=10,
         liquidation_start_total_val=2_000_000.0,
@@ -100,7 +100,7 @@ def test_liquidation_size_mode_frozen_at_start_not_current_mark():
         shares=10,
         avg_price=50.0,  # avoid hard stop
         total_invested=500.0,
-        highest_5d_ma=80_000.0,
+        highest_3d_median=80_000.0,
         status=PositionStatus.LIQUIDATING,
         liquidation_start_shares=100,
         liquidation_start_total_val=2_000_000.0,
@@ -155,7 +155,7 @@ def test_rescue_requires_finite_ema50():
         shares=5,
         avg_price=50.0,
         total_invested=250.0,
-        highest_5d_ma=50.0,
+        highest_3d_median=50.0,
         status=PositionStatus.LIQUIDATING,
         liquidation_start_shares=5,
         liquidation_start_total_val=500.0,
@@ -183,7 +183,7 @@ def test_rescue_runs_even_when_accumulating_slots_full():
             shares=5,
             avg_price=50.0,
             total_invested=250.0,
-            highest_5d_ma=50.0,
+            highest_3d_median=50.0,
             status=PositionStatus.LIQUIDATING,
             liquidation_start_shares=5,
             liquidation_start_total_val=500.0,
@@ -195,35 +195,36 @@ def test_rescue_runs_even_when_accumulating_slots_full():
     assert positions["RESCUE"].status == PositionStatus.ACCUMULATING
 
 
-# --- Trailing: prior-day 5d MA activation ---
+# --- Trailing: prior-day 3d median activation ---
 
 
-def test_trailing_activation_uses_prior_day_5d_ma_not_stale_hwm_alone():
+def test_trailing_activation_uses_prior_day_3d_median_not_stale_hwm_alone():
     """
-    Doc: activation = prior-day 5d MA >= avg*1.07.
-    If HWM is high but prior 5d MA has fallen below +7%, trailing must not arm.
+    Doc: activation = prior-day 3d Close median >= avg*1.07.
+    If HWM is high but prior 3d median has fallen below +7%, trailing must not arm.
     """
-    # Build: rising then crash so prior 5d MA (excl today) is below avg*1.07,
-    # while highest_5d_ma on position is still elevated.
+    # Rising then crash: prior 3d median (excl today) below avg*1.07,
+    # while highest_3d_median on position is still elevated.
     closes = [100 + i for i in range(10)] + [50.0]  # today crashed
     df = _ohlcv(closes)
-    # prior 5d = closes[-6:-1] = [105..109] mean ~107; use avg=110 so 1.07*avg=117.7
-    # prior MA ~107 < 117.7 → inactive even if HWM=120
+    # prior 3d = closes[-4:-1] = [107,108,109] median=108; avg=110 → 1.07*avg=117.7
     day = df.index[-1]
-    prior_5d = float(df["Close"].iloc[-6:-1].mean())
+    prior_3d = float(df["Close"].iloc[-4:-1].median())
     avg = 110.0
-    assert prior_5d < avg * 1.07
+    assert prior_3d < avg * 1.07
+    # Keep day_low above hard stop (avg*0.88) so we only test trail activation.
+    df.loc[day, "Low"] = 100.0
+    df.loc[day, "Open"] = 105.0
     pos = Position(
         "T",
         shares=100,
         avg_price=avg,
         total_invested=avg * 100,
-        highest_5d_ma=200.0,  # stale high watermark
+        highest_3d_median=200.0,  # stale high watermark
         status=PositionStatus.ACCUMULATING,
     )
     # day_low breaches HWM*0.93 but must NOT trail if inactive
-    df.loc[day, "Low"] = 50.0
-    df.loc[day, "Open"] = 55.0
+    assert float(df.loc[day, "Low"]) <= 200.0 * 0.93
     fms = pd.DataFrame({"FMS": [1.0]}, index=["T"])
     orders = StrategyEngine().get_orders(day, {"T": pos}, fms, {"T": df}, cash_balance=1e9)
     trails = [o for o in orders if o.reason.startswith("TRAILING_STOP")]
@@ -265,7 +266,7 @@ def test_no_liquidation_sell_scheduled_on_ticker_holiday():
         shares=50,
         avg_price=50.0,
         total_invested=2500.0,
-        highest_5d_ma=50.0,
+        highest_3d_median=50.0,
         status=PositionStatus.LIQUIDATING,
         liquidation_start_shares=50,
         liquidation_start_total_val=500_000.0,

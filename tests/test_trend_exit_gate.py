@@ -41,7 +41,7 @@ def _accum(ticker: str, avg_price: float = 50.0) -> Position:
         shares=10,
         avg_price=avg_price,
         total_invested=avg_price * 10,
-        highest_5d_ma=avg_price,
+        highest_3d_median=avg_price,
         status=PositionStatus.ACCUMULATING,
     )
 

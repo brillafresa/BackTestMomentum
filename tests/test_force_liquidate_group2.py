@@ -85,7 +85,7 @@ def test_group2_liquidates_smaller_mark_bottom_half_first():
             shares=10,
             avg_price=100.0,
             total_invested=1000.0,
-            highest_5d_ma=100.0,
+            highest_3d_median=100.0,
             status=PositionStatus.ACCUMULATING,
         ),
         "TOPB": Position(
@@ -93,7 +93,7 @@ def test_group2_liquidates_smaller_mark_bottom_half_first():
             shares=10,
             avg_price=100.0,
             total_invested=1000.0,
-            highest_5d_ma=100.0,
+            highest_3d_median=100.0,
             status=PositionStatus.ACCUMULATING,
         ),
         "LARGE": Position(
@@ -101,7 +101,7 @@ def test_group2_liquidates_smaller_mark_bottom_half_first():
             shares=500,
             avg_price=100.0,
             total_invested=50_000.0,
-            highest_5d_ma=100.0,
+            highest_3d_median=100.0,
             status=PositionStatus.ACCUMULATING,
         ),
         "SMALL": Position(
@@ -109,7 +109,7 @@ def test_group2_liquidates_smaller_mark_bottom_half_first():
             shares=1,
             avg_price=100.0,
             total_invested=100.0,
-            highest_5d_ma=100.0,
+            highest_3d_median=100.0,
             status=PositionStatus.ACCUMULATING,
         ),
     }
@@ -148,7 +148,7 @@ def test_group2_skips_top_half_even_if_smaller_mark():
             shares=1,  # tiny mark but top half
             avg_price=100.0,
             total_invested=100.0,
-            highest_5d_ma=100.0,
+            highest_3d_median=100.0,
             status=PositionStatus.ACCUMULATING,
         ),
         "MID": Position(
@@ -156,7 +156,7 @@ def test_group2_skips_top_half_even_if_smaller_mark():
             shares=10,
             avg_price=100.0,
             total_invested=1000.0,
-            highest_5d_ma=100.0,
+            highest_3d_median=100.0,
             status=PositionStatus.ACCUMULATING,
         ),
         "WEAK": Position(
@@ -164,7 +164,7 @@ def test_group2_skips_top_half_even_if_smaller_mark():
             shares=50,
             avg_price=100.0,
             total_invested=5000.0,
-            highest_5d_ma=100.0,
+            highest_3d_median=100.0,
             status=PositionStatus.ACCUMULATING,
         ),
     }

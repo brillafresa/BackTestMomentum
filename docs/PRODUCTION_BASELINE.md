@@ -1,6 +1,6 @@
 # Production baseline (what is actually applied)
 
-**Last confirmed:** 2026-10-05 (tradeability SMA5 downside parity with Momentum v5.0.12).
+**Last confirmed:** 2026-11-16 (hard stop −12%; trailing = prior-day 3d Close median).
 
 This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab sessions under `logs/fms_lab/` are **experiments only** until Gate E promote.
 
@@ -8,7 +8,7 @@ This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab s
 
 | Axis | Value | SSOT |
 |------|--------|------|
-| App version | `v1.13.10` | [`src/metadata.py`](../src/metadata.py) |
+| App version | `v1.13.11` | [`src/metadata.py`](../src/metadata.py) |
 | FMS formula | `alive_pullback_v5` | [`src/logic/fms_features.py`](../src/logic/fms_features.py) `PRODUCTION_FORMULA_ID` |
 | FMS params session | `cal_fms_20260730_190637` | same file `PRODUCTION_SESSION_ID` / `PRODUCTION_ALIVE_PULLBACK_PARAMS` |
 | Tradeability (−999) | TR/prev_close>30% (63d); **SMA5** downside <-7% ≥4/20d (Momentum v5.0.12) | [`src/logic/analysis.py`](../src/logic/analysis.py); version `tr_v2_tr30_sma5_dd07x4` |
@@ -17,7 +17,9 @@ This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab s
 | Liquidity Group 2 | ACCUM FMS bottom half, Day-T mark KRW ascending (≤10/day with Group 1) | strategy liquidity block |
 | Entry cool-down | **off** (0) | no injectable; removed with R3 reject |
 | Entry gate (Score B) | **`gate_vol_cap`** (`Vol20_Ann > 0.45` skip new admits) | [`src/logic/entry_gate.py`](../src/logic/entry_gate.py) `EntryGateConfig.production()` |
-| Stops / Priority-2 / trailing | as in STRATEGY_DESCRIPTION | unchanged by Reset/L1 |
+| Hard stop | Low ≤ avg × **0.88** (−12%); fill `min(Open, stop)` | [`src/logic/strategy.py`](../src/logic/strategy.py) |
+| Trailing stop | Prior-day **3d Close median**; arm ≥ avg×1.07; trigger ≤ HWM×0.93; 50% sell; HWM reset to median | same; fields `highest_3d_median` / `reference_3d_median` |
+| Priority-2 trend exit | as in STRATEGY_DESCRIPTION | unchanged by Reset/L1 |
 
 Strategy narrative (Korean): [`STRATEGY_DESCRIPTION.md`](../STRATEGY_DESCRIPTION.md).  
 FMS lab protocol: [`docs/FMS_CALIBRATION.md`](FMS_CALIBRATION.md).  
@@ -38,13 +40,13 @@ EQ gate protocol: [`docs/ENTRY_QUALITY_EXHAUSTIVE.md`](ENTRY_QUALITY_EXHAUSTIVE.
 ## How to verify quickly
 
 ```text
-python -c "from src.logic.fms_features import PRODUCTION_FORMULA_ID, PRODUCTION_SESSION_ID; from src.logic.entry_gate import EntryGateConfig; from src.logic.strategy import StrategyEngine; g=EntryGateConfig.production(); print(PRODUCTION_FORMULA_ID, PRODUCTION_SESSION_ID, g.gate_id, StrategyEngine.NEW_ENTRY_RANK_LIMIT)"
+python -c "from src.logic.fms_features import PRODUCTION_FORMULA_ID, PRODUCTION_SESSION_ID; from src.logic.entry_gate import EntryGateConfig; from src.logic.strategy import StrategyEngine; g=EntryGateConfig.production(); e=StrategyEngine; print(PRODUCTION_FORMULA_ID, PRODUCTION_SESSION_ID, g.gate_id, e.NEW_ENTRY_RANK_LIMIT, e.HARD_STOP_MULT, e.TRAIL_MEDIAN_WINDOW)"
 ```
 
-Expected: `alive_pullback_v5` · `cal_fms_20260730_190637` · `gate_vol_cap` · `20`.
+Expected: `alive_pullback_v5` · `cal_fms_20260730_190637` · `gate_vol_cap` · `20` · `0.88` · `3`.
 
-Budget tiers (FMS → 300k / 200k / 0) and Group 2 mark-KRW:
+Budget tiers (FMS → 300k / 200k / 0), Group 2 mark-KRW, and stops:
 
 ```text
-python -m pytest tests/test_accum_budget_tiers.py tests/test_force_liquidate_group2.py -q
+python -m pytest tests/test_accum_budget_tiers.py tests/test_force_liquidate_group2.py tests/test_trailing_stop_hwm.py -q
 ```

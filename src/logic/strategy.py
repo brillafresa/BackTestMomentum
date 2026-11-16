@@ -24,7 +24,7 @@ class Position:
     shares: int = 0
     avg_price: float = 0.0
     total_invested: float = 0.0  # listing-currency notional (for avg_price)
-    highest_5d_ma: float = 0.0  # For trailing stop
+    highest_3d_median: float = 0.0  # For trailing stop
     status: PositionStatus = PositionStatus.ACCUMULATING
     
     # FIFO Tracking
@@ -49,12 +49,17 @@ class Order:
     reason: str = ""
     execution_price: Optional[float] = None
     target_value: Optional[float] = None # For dynamic value-based execution (KRW)
-    reference_5d_ma: Optional[float] = None # For resetting trailing stop limit
+    reference_3d_median: Optional[float] = None # For resetting trailing stop limit
 
 class StrategyEngine:
     # Combined-rank gate: candidate must be ≤ this FMS rank among
     # (ACCUMULATING ∪ same-day admits ∪ candidate).
     NEW_ENTRY_RANK_LIMIT = 20
+    # Intraday risk (STRATEGY_DESCRIPTION §3.C)
+    HARD_STOP_MULT = 0.88  # −12% vs avg
+    TRAIL_ACTIVATION_MULT = 1.07  # +7% vs avg
+    TRAIL_TRIGGER_MULT = 0.93  # −7% vs trail HWM
+    TRAIL_MEDIAN_WINDOW = 3
 
     def __init__(
         self,
@@ -71,11 +76,6 @@ class StrategyEngine:
         if len(prices) < span:
             return np.nan
         return prices.ewm(span=span, adjust=False).mean().iloc[-1]
-
-    def calculate_sma(self, prices: pd.Series, window: int) -> float:
-        if len(prices) < window:
-            return np.nan
-        return float(prices.iloc[-window:].mean())
 
     def meets_trend_exit_gate(self, df: pd.DataFrame) -> bool:
         """
@@ -95,16 +95,17 @@ class StrategyEngine:
             return False
         return bool((tail_close < tail_sma).all())
 
-    def prior_day_5d_ma(self, df: pd.DataFrame) -> float:
-        """Prior-session 5-day SMA (excludes Day-T close) for trailing activation/HWM."""
+    def prior_day_3d_median(self, df: pd.DataFrame) -> float:
+        """Prior-session 3-day Close median (excludes Day-T) for trailing activation/HWM."""
         if df is None or len(df) < 2:
             return np.nan
         closes = df["Close"].astype(float)
         prior = closes.iloc[:-1]
         if len(prior) < 1:
             return np.nan
-        window = prior.iloc[-5:] if len(prior) >= 5 else prior
-        return float(window.mean())
+        w = self.TRAIL_MEDIAN_WINDOW
+        window = prior.iloc[-w:] if len(prior) >= w else prior
+        return float(window.median())
 
     def _share_price_krw(
         self,
@@ -397,8 +398,8 @@ class StrategyEngine:
             day_close = df['Close'].iloc[-1]
 
             if session_open:
-                # 1. Hard Stop
-                hard_stop_price = p.avg_price * 0.93
+                # 1. Hard Stop (−12% vs avg)
+                hard_stop_price = p.avg_price * self.HARD_STOP_MULT
                 if day_low <= hard_stop_price:
                     exec_price = day_open if day_open < hard_stop_price else hard_stop_price
                     orders.append(Order(p.ticker, SignalType.SELL, p.shares, reason="HARD_STOP_m", execution_price=exec_price))
@@ -407,30 +408,49 @@ class StrategyEngine:
                     intraday_proceeds_krw += self._krw_value(
                         p.ticker, p.shares, exec_price, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
                     )
-                    continue 
-                
-                prior_5d_ma = self.prior_day_5d_ma(df)
-                if np.isnan(prior_5d_ma):
-                    prior_5d_ma = float(df["Close"].iloc[-5:].mean()) if len(df) >= 5 else day_close
-                
-                # 2. Trailing Stop — activation uses prior-day 5d MA (doc §3.C)
-                is_active = prior_5d_ma >= p.avg_price * 1.07
-                
-                if is_active and p.highest_5d_ma > 0:
-                    trail_stop_price = p.highest_5d_ma * 0.93
+                    continue
+
+                prior_3d_median = self.prior_day_3d_median(df)
+                if np.isnan(prior_3d_median):
+                    w = self.TRAIL_MEDIAN_WINDOW
+                    if len(df) >= w:
+                        prior_3d_median = float(df["Close"].iloc[-w:].median())
+                    else:
+                        prior_3d_median = float(day_close)
+
+                # 2. Trailing Stop — activation uses prior-day 3d Close median (doc §3.C)
+                is_active = prior_3d_median >= p.avg_price * self.TRAIL_ACTIVATION_MULT
+
+                if is_active and p.highest_3d_median > 0:
+                    trail_stop_price = p.highest_3d_median * self.TRAIL_TRIGGER_MULT
                     if day_low <= trail_stop_price:
-                         exec_price = day_open if day_open < trail_stop_price else trail_stop_price
-                         qty_to_sell = int(p.shares * 0.5)
-                         if qty_to_sell > 0:
-                             orders.append(Order(p.ticker, SignalType.SELL, qty_to_sell, reason="TRAILING_STOP_HALF_m", execution_price=exec_price, reference_5d_ma=prior_5d_ma))
-                             blocked_from_buy.add(p.ticker)
-                             intraday_proceeds_krw += self._krw_value(
-                                 p.ticker, qty_to_sell, exec_price, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
-                             )
-                
+                        exec_price = day_open if day_open < trail_stop_price else trail_stop_price
+                        qty_to_sell = int(p.shares * 0.5)
+                        if qty_to_sell > 0:
+                            orders.append(
+                                Order(
+                                    p.ticker,
+                                    SignalType.SELL,
+                                    qty_to_sell,
+                                    reason="TRAILING_STOP_HALF_m",
+                                    execution_price=exec_price,
+                                    reference_3d_median=prior_3d_median,
+                                )
+                            )
+                            blocked_from_buy.add(p.ticker)
+                            intraday_proceeds_krw += self._krw_value(
+                                p.ticker,
+                                qty_to_sell,
+                                exec_price,
+                                date,
+                                fx_usdkrw,
+                                fx_jpykrw,
+                                fx_hkdkrw,
+                            )
+
                 if p.ticker not in positions_to_close_intraday:
-                    if prior_5d_ma > p.highest_5d_ma:
-                        p.highest_5d_ma = prior_5d_ma
+                    if prior_3d_median > p.highest_3d_median:
+                        p.highest_3d_median = prior_3d_median
         
         buy_capital_needed = 0.0
         potential_buys = []

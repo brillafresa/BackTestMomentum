@@ -399,12 +399,12 @@ class Backtester:
                      del self.positions[order.ticker]
                 else:
                     if "TRAILING_STOP_HALF" in order.reason:
-                        new_watermark = getattr(order, 'reference_5d_ma', price)
+                        new_watermark = getattr(order, 'reference_3d_median', price)
                         if new_watermark is None: new_watermark = price
-                        p.highest_5d_ma = new_watermark
+                        p.highest_3d_median = new_watermark
                         logger.info(
                             f"Executed Trailing Stop Half for {order.ticker}. "
-                            f"Remainder Avg: {p.avg_price:.2f}, High Watermark Reset to: {p.highest_5d_ma:.2f}"
+                            f"Remainder Avg: {p.avg_price:.2f}, High Watermark Reset to: {p.highest_3d_median:.2f}"
                         )
 
     def record_state(self, date, data_map):

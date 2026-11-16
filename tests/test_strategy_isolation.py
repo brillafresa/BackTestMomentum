@@ -48,13 +48,13 @@ def test_hard_stop_emits_sell(storage):
         shares=100,
         avg_price=last_close * 2.0,  # hard stop at 1.86x close >> day_low
         total_invested=last_close * 2.0 * 100,
-        highest_5d_ma=last_close,
+        highest_3d_median=last_close,
         status=PositionStatus.ACCUMULATING,
     )
     fms = pd.DataFrame({"FMS": [1.0]}, index=[ticker])
     orders = engine.get_orders(day, {ticker: pos}, fms, {ticker: slice_df}, cash_balance=1e9)
     sells = [o for o in orders if o.signal_type == SignalType.SELL and o.reason.startswith("HARD_STOP")]
-    assert sells, "Expected HARD_STOP sell when day_low breaches 7% below avg"
+    assert sells, "Expected HARD_STOP sell when day_low breaches 12% below avg"
 
 
 def test_get_orders_runs_on_empty_book(data_map):

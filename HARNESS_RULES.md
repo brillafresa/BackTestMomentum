@@ -13,7 +13,7 @@ All business logic must be verifiable **without** live market data or external A
 | Engine | `src/engine/backtester.py`, `src/engine/monte_carlo.py` | Inject Mock `StorageManager` (or in-memory store) + Mock FX. No yfinance. |
 | Data I/O | `src/data/fetcher.py`, live `load_fx_for_fms()`, remote universe builds | **Out of harness scope.** Integration only after logic/engine pass harness. |
 
-**Hard rule:** A change to strategy (incl. ACCUM budget tiers), FMS, universe filtering, entry gate, or the day-by-day backtester loop is incomplete until a harness run proves the behavior with isolated Mock data.
+**Hard rule:** A change to strategy (incl. ACCUM budget tiers, **hard/trailing stops**), FMS, universe filtering, entry gate, or the day-by-day backtester loop is incomplete until a harness run proves the behavior with isolated Mock data.
 
 ## 2. Harness-Before-Code
 
@@ -69,6 +69,9 @@ python -m pytest tests/test_force_liquidate_group2.py -q
 
 # Targeted: tradeability −999 (Momentum v5.0.12 SMA5 downside)
 python -m pytest tests/test_tradeability_sma5.py -q
+
+# Targeted: hard −12% / trailing 3d Close median HWM
+python -m pytest tests/test_trailing_stop_hwm.py -q
 ```
 
 ## 6. Definition of Done
