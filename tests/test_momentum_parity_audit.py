@@ -125,7 +125,7 @@ def test_harmonize_calendar_available_for_panel() -> None:
     a = pd.Series(np.arange(10.0) + 1, index=idx)
     b = pd.Series(np.arange(7.0) + 1, index=idx[:7])
     panel = pd.DataFrame({"A": a, "B": b})
-    out = harmonize_calendar(panel, coverage=0.5)
+    out = harmonize_calendar(panel)  # production: no coverage drop
     assert "A" in out.columns
     # B should not invent bars past last valid
     assert out["B"].last_valid_index() == idx[6]

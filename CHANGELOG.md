@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.13.16] - 2026-11-17
+
+### Fixed
+- **FMS panel drought**: Production `harmonize_calendar` no longer drops columns for shared-calendar coverage < 50%. Short FX/listing suffixes stay in the panel (native as-of clip unchanged). Stops the “only 102110.KS survives FMS” failure mode.
+- **Monte Carlo / Backtester start floor**: Windows begin at/after `MIN_BACKTEST_START` (FX floor 2016-11-17 + ~200 bdays ≈ 2017-08-24) via `src/logic/sim_bounds.py`.
+
+### Chore (pre-push)
+- Removed unused `Backtester.current_date` (loop uses clamped `start_date`).
+- Native-as-of harnesses call `harmonize_calendar()` with production default (`coverage=None`); coverage=0.5 kept only as a negative control in `test_fms_panel_coverage.py`.
+
+### Verification (harness)
+- Built/locked: panel keep-short-suffix + `MIN_BACKTEST_START` clamp (`tests/test_fms_panel_coverage.py`)
+- Related quant harnesses still green: MED3 tradeability, ACCUM cohort budgets, stops/slots packs
+- Full isolation suite: `python -m pytest tests/ -q`
+
 ## [v1.13.15] - 2026-11-17
 
 ### Changed

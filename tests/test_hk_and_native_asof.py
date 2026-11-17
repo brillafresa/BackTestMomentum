@@ -1,7 +1,14 @@
 """
 Harness: Hong Kong universe/FX + native as-of calendar (Momentum v4.5 / v5.0.2).
 
-No network. Proves gaps that the US/KR-only migration previously skipped.
+Purpose
+-------
+No network. Proves HK FX scale and native as-of clip (``harmonize_calendar``
+default = no coverage drop; production FMS panel policy since v1.13.16).
+
+How to run
+----------
+    python -m pytest tests/test_hk_and_native_asof.py -q
 """
 
 from __future__ import annotations
@@ -96,7 +103,8 @@ def test_harmonize_clips_trailing_when_other_market_ahead() -> None:
     idx_long = pd.bdate_range("2025-01-02", periods=11)
     short = pd.Series(np.linspace(100.0, 110.0, 10), index=idx_short, name="US")
     long = pd.Series(np.linspace(1000.0, 1100.0, 11), index=idx_long, name="KR")
-    out = harmonize_calendar(pd.concat([short, long], axis=1), coverage=0.5)
+    # Production default: coverage=None (native as-of clip only)
+    out = harmonize_calendar(pd.concat([short, long], axis=1))
     ahead = idx_long[-1]
     assert pd.isna(out.loc[ahead, "US"])
     assert pd.notna(out.loc[ahead, "KR"])
@@ -109,7 +117,7 @@ def test_harmonize_three_markets_hk_ahead() -> None:
     us = pd.Series(np.linspace(100.0, 110.0, 10), index=idx_base, name="US")
     kr = pd.Series(np.linspace(1000.0, 1100.0, 10), index=idx_base, name="KR")
     hk = pd.Series(np.linspace(50.0, 55.0, 11), index=idx_hk, name="HK")
-    out = harmonize_calendar(pd.concat([us, kr, hk], axis=1), coverage=0.5)
+    out = harmonize_calendar(pd.concat([us, kr, hk], axis=1))
     ahead = idx_hk[-1]
     assert pd.notna(out.loc[ahead, "HK"])
     assert pd.isna(out.loc[ahead, "US"])

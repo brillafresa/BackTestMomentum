@@ -13,7 +13,7 @@ All business logic must be verifiable **without** live market data or external A
 | Engine | `src/engine/backtester.py`, `src/engine/monte_carlo.py` | Inject Mock `StorageManager` (or in-memory store) + Mock FX. No yfinance. |
 | Data I/O | `src/data/fetcher.py`, live `load_fx_for_fms()`, remote universe builds | **Out of harness scope.** Integration only after logic/engine pass harness. |
 
-**Hard rule:** A change to strategy (incl. ACCUM budget tiers, **hard/trailing stops**, **slot/liquidity force-liquidate**, **value-based fills**), FMS, universe filtering, entry gate, or the day-by-day backtester loop is incomplete until a harness run proves the behavior with isolated Mock data.
+**Hard rule:** A change to strategy (incl. ACCUM budget tiers, **hard/trailing stops**, **slot/liquidity force-liquidate**, **value-based fills**), FMS (incl. **panel harmonize / coverage policy**), universe filtering, entry gate, sim calendar bounds (`MIN_BACKTEST_START`), or the day-by-day backtester loop is incomplete until a harness run proves the behavior with isolated Mock data.
 
 ## 2. Harness-Before-Code
 
@@ -63,6 +63,9 @@ python -m pytest tests/ -q
 
 # Targeted: FMS ACCUM budget tiers (cohort top-10 → 300k / median → 200k / 0)
 python -m pytest tests/test_accum_budget_tiers.py -q
+
+# Targeted: FMS panel coverage policy + MIN_BACKTEST_START
+python -m pytest tests/test_fms_panel_coverage.py -q
 
 # Targeted: liquidity Group 2 (FMS bottom-half × Day-T mark KRW)
 python -m pytest tests/test_force_liquidate_group2.py -q

@@ -18,6 +18,7 @@ from src.logic.fms_features import PRODUCTION_FORMULA_ID
 from src.logic.entry_gate import EntryGateConfig
 from src.data.storage import StorageManager
 from src.data.fx_loader import load_fx_for_fms
+from src.logic.sim_bounds import MIN_BACKTEST_START
 
 logger = logging.getLogger(__name__)
 
@@ -41,9 +42,19 @@ class Backtester:
                  entry_gate: Optional[EntryGateConfig] = None,
                  write_snapshots: bool = True):
         
-        self.start_date = start_date
-        self.end_date = end_date
-        self.current_date = start_date
+        start_ts = pd.Timestamp(start_date)
+        end_ts = pd.Timestamp(end_date)
+        if start_ts < MIN_BACKTEST_START:
+            logger.warning(
+                "Clamping backtest start %s -> %s (FX/multi-market floor + warm-up)",
+                start_ts.date(),
+                MIN_BACKTEST_START.date(),
+            )
+            start_ts = MIN_BACKTEST_START
+        if end_ts < start_ts:
+            end_ts = start_ts
+        self.start_date = start_ts
+        self.end_date = end_ts
         self.initial_capital = initial_capital
         self.capital = initial_capital # Used for return calc
         self.cash = initial_capital

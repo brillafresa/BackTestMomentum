@@ -179,7 +179,8 @@ class FMSCalculator:
 
         prices_krw = mask_non_positive_prices(pd.DataFrame(series_map))
         # Momentum v5.0.2 native as-of: do not invent bars past each symbol's last print
-        prices_krw = harmonize_calendar(prices_krw, coverage=0.5)
+        # coverage=None: do not drop short FX/listing suffixes from a long panel
+        prices_krw = harmonize_calendar(prices_krw, coverage=None)
         if prices_krw.empty:
             return pd.DataFrame()
 

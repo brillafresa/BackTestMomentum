@@ -1,16 +1,17 @@
 
 import pandas as pd
-import numpy as np
 import random
 import logging
-import logging
+from datetime import datetime
 from typing import List, Dict, Optional
+
 from src.engine.backtester import Backtester
 from src.data.storage import StorageManager
+from src.data.fetcher import DataFetcher
+from src.logic.sim_bounds import MIN_BACKTEST_START
 
 logger = logging.getLogger(__name__)
 
-from src.data.fetcher import DataFetcher
 
 class MonteCarloRunner:
     def __init__(self, storage: StorageManager, master_list: List[str]):
@@ -24,39 +25,51 @@ class MonteCarloRunner:
         self.voo_data = fetcher.fetch_history("VOO", period="10y") # Max history
         if self.voo_data.empty:
             logger.warning("Failed to fetch VOO data. Benchmark comparison will be disabled.")
+
+    @staticmethod
+    def valid_start_dates(
+        days_per_sim: int = 252,
+        end: Optional[pd.Timestamp] = None,
+    ) -> pd.DatetimeIndex:
+        """Business-day starts at/after ``MIN_BACKTEST_START`` with room for ``days_per_sim``."""
+        end_ts = pd.Timestamp(end) if end is not None else pd.Timestamp("2024-01-01")
+        date_range = pd.bdate_range(start=MIN_BACKTEST_START, end=end_ts)
+        if len(date_range) <= days_per_sim:
+            return pd.DatetimeIndex([])
+        return date_range[:-days_per_sim]
     
     def run(self, n_simulations: int = 10, days_per_sim: int = 252, output_file: Optional[str] = None):
-        # Determine valid date range
-        start_year = 2015
-        end_year = 2024
-        
-        # Possible start dates
-        date_range = pd.date_range(start=f"{start_year}-01-01", end=f"{end_year}-01-01", freq='B')
-        
-        # We need (end_date - start_date) >= days_per_sim
-        valid_starts = date_range[:-days_per_sim]
-        
+        valid_starts = self.valid_start_dates(days_per_sim=days_per_sim)
         if len(valid_starts) == 0:
-            logger.error("No valid start dates for simulation duration")
+            logger.error(
+                "No valid start dates for simulation duration "
+                "(need MIN_BACKTEST_START=%s + %s days)",
+                MIN_BACKTEST_START.date(),
+                days_per_sim,
+            )
             return
+
+        # Full calendar used only to step end_date by business days
+        date_range = pd.bdate_range(
+            start=MIN_BACKTEST_START, end=pd.Timestamp("2024-01-01")
+        )
         
-        # Generate Simulation ID (Timestamp)
-        from datetime import datetime
         simulation_id = datetime.now().strftime("%Y%m%d_%H%M%S")
 
         for i in range(n_simulations):
-            start_date = random.choice(valid_starts)
-            # Find index
+            start_date = random.choice(list(valid_starts))
             idx = date_range.get_loc(start_date)
-            end_date = date_range[idx + days_per_sim]
-            
-            # Generate Simulation ID (Batch ID)
-            # We want one SimID for the whole BATCH, or unique per loop?
-            # User wants "SimID = Timestamp" at start.
-            # Plan says: "generated at start of Monte Carlo session".
-            # So let's generate it OUTSIDE the loop.
-            
-            logger.info(f"--- Simulation {i+1}/{n_simulations} : {start_date.date()} to {end_date.date()} ---")
+            if isinstance(idx, slice):
+                idx = idx.start
+            end_date = date_range[int(idx) + days_per_sim]
+
+            logger.info(
+                "--- Simulation %s/%s : %s to %s ---",
+                i + 1,
+                n_simulations,
+                start_date.date(),
+                end_date.date(),
+            )
             
             bt = Backtester(start_date, end_date, initial_capital=300_000_000, 
                           storage=self.storage, 

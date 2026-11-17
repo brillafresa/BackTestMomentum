@@ -32,7 +32,10 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 | FMS lab / L2–L3 formulas | Session budgets, panel smoke, formula finite scores | `test_fms_lab_smoke.py`, `test_fms_l2_formulas.py`, `test_fms_l3_formulas.py` |
 | Entry autopsy | Hard≤30d vs survivor feature deltas | `test_fms_entry_autopsy.py` + `scripts/fms_entry_autopsy.py` |
 | Universe / HK / as-of | Screens, native calendar, FX scale | `test_universe_isolation.py`, `test_hk_and_native_asof.py`, `test_momentum_parity_audit.py` |
+| FMS panel coverage / sim floor | No coverage eject; MC ≥ `MIN_BACKTEST_START` | `pytest tests/test_fms_panel_coverage.py -q` |
 | E2E smoke (mock) | Mini backtest without API | `scripts/setup_mock_universe.py` then `scripts/run_harness_smoke.py` |
+
+**2026-11-17 (v1.13.16):** FMS `harmonize_calendar` **drops coverage filter** (keep short FX/listing suffixes); MC/Backtester start ≥ `MIN_BACKTEST_START` (~2017-08-24). Harness: `test_fms_panel_coverage.py`.
 
 **2026-11-17 (v1.13.15):** Daily ACCUM buy budgets → **ACCUM-cohort FMS top-10 → 300k** (was universe-wide top-10). Else cohort median → 200k/0. Harness: `test_accum_budget_tiers.py`.
 

@@ -38,9 +38,10 @@ Momentum `universe_utils`의 로컬 후처리 및 Finviz 서버 사전필터(현
 
 시장마다 개장일이 달라 공통 영업일 패널을 만들 때, **다른 시장이 앞선 날로 종목을 앞당겨 ffill하면 SEG_* 창이 오염**됩니다. 규칙:
 
-*   패널 정렬은 `harmonize_calendar` (coverage 0.5): 종목(컬럼)별 **마지막 실거래일(`last_valid_index`) 너머는 NaN**으로 되돌림.
+*   패널 정렬은 `harmonize_calendar` (**coverage 미적용**): 종목(컬럼)별 **마지막 실거래일(`last_valid_index`) 너머는 NaN**으로 되돌림. 상장·FX로 짧아진 시계열을 긴 공통 달력 커버리지 미달로 **탈락시키지 않음** (v1.13.16).
 *   수익률·변동성 헬퍼(`returns_pct` 등)도 **그 종목의 마지막 유효 관측**을 기준으로 창을 잡음.
 *   FMS `calculate_fms`는 이 패널 정책을 사용합니다 (교차 시장 trailing phantom 봉 금지).
+*   백테스트/몬테카를로 시작일은 FX 이력 하한(약 2016-11-17) + 유니버스 워밍업(~200영업일) 이후: `MIN_BACKTEST_START` (`src/logic/sim_bounds.py`).
 
 ---
 

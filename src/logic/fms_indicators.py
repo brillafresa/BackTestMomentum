@@ -58,7 +58,9 @@ def align_bday_ffill(df: pd.DataFrame) -> pd.DataFrame:
     return df.reindex(idx).ffill()
 
 
-def harmonize_calendar(df: pd.DataFrame, coverage: float = 0.9) -> pd.DataFrame:
+def harmonize_calendar(
+    df: pd.DataFrame, coverage: float | None = None
+) -> pd.DataFrame:
     """Union B-day panel with ffill that does **not** extend past native as-of.
 
     Multi-market concat introduces trailing NaNs when one market prints a day
@@ -68,7 +70,10 @@ def harmonize_calendar(df: pd.DataFrame, coverage: float = 0.9) -> pd.DataFrame:
     1. Records each column's ``last_valid_index`` before reindex.
     2. Reindexes to a shared business-day grid and forward-fills (interior gaps).
     3. Restores NaN for dates **after** that column's last real observation.
-    4. Drops columns whose non-NaN coverage is below ``coverage``.
+    4. Optionally drops columns whose non-NaN coverage is below ``coverage``.
+       Production FMS uses ``coverage=None`` so short listings / FX-truncated
+       series are **not** ejected from a long shared calendar (v1.13.16).
+       All-NaN columns are still removed.
 
     Market labels are unused — US/KR/HK/JPN/future markets are treated the same.
     """
@@ -85,8 +90,14 @@ def harmonize_calendar(df: pd.DataFrame, coverage: float = 0.9) -> pd.DataFrame:
         else:
             out.loc[out.index > lv, col] = np.nan
 
+    # Always drop columns with zero observations after clip.
+    nonempty = out.columns[out.count() > 0]
+    out = out[nonempty] if len(nonempty) > 0 else pd.DataFrame()
+    if out.empty or coverage is None:
+        return out
+
     valid_ratio = out.count().div(len(out))
-    keep_cols = valid_ratio[valid_ratio >= coverage].index
+    keep_cols = valid_ratio[valid_ratio >= float(coverage)].index
     return out[keep_cols] if len(keep_cols) > 0 else pd.DataFrame()
 
 
