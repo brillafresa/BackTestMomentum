@@ -20,7 +20,7 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 
 | Area | What it protects | How to verify |
 |------|------------------|---------------|
-| ACCUM budget tiers (FMS) | `_get_target_value` universe top-10 / cohort median → 300k/200k/0 | `pytest tests/test_accum_budget_tiers.py -q` |
+| ACCUM budget tiers (FMS) | `_get_target_value` **ACCUM cohort** top-10 / median → 300k/200k/0 | `pytest tests/test_accum_budget_tiers.py -q` |
 | Liquidity Group 2 | FMS bottom-half ACCUM × Day-T mark KRW ascending | `pytest tests/test_force_liquidate_group2.py -q` |
 | Tradeability −999 (MED3) | Momentum v5.0.15 downside vs MED3(close) | `pytest tests/test_tradeability_med3.py -q` |
 | New-entry Top20 + entry gate | Combined FMS rank + `gate_vol_cap` | `test_new_entry_top20.py`, `test_entry_gate.py`, `test_strategy_entry_gate.py` |
@@ -33,6 +33,8 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 | Entry autopsy | Hard≤30d vs survivor feature deltas | `test_fms_entry_autopsy.py` + `scripts/fms_entry_autopsy.py` |
 | Universe / HK / as-of | Screens, native calendar, FX scale | `test_universe_isolation.py`, `test_hk_and_native_asof.py`, `test_momentum_parity_audit.py` |
 | E2E smoke (mock) | Mini backtest without API | `scripts/setup_mock_universe.py` then `scripts/run_harness_smoke.py` |
+
+**2026-11-17 (v1.13.15):** Daily ACCUM buy budgets → **ACCUM-cohort FMS top-10 → 300k** (was universe-wide top-10). Else cohort median → 200k/0. Harness: `test_accum_budget_tiers.py`.
 
 **2026-11-16 (v1.13.14):** Tradeability repeated-downside denominator → **MED3(close)** (Momentum v5.0.15 parity; was SMA5 / v5.0.12). Harness: `test_tradeability_med3.py`.
 

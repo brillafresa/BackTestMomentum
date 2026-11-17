@@ -73,33 +73,27 @@ def _accum(ticker: str, avg: float = 40_000.0) -> Position:
     )
 
 
-def test_strategy_skips_buy_when_cohort_median_rises_after_new_entries() -> None:
+def test_strategy_skips_buy_when_cohort_top10_pushes_weak_name_to_zero() -> None:
     """
-    A is in potential_buys (ACCUM top-half), then same-day new admits raise the
-    cohort median so recomputed tv(A)=0 — must not emit a zero-budget BUY.
+    Small ACCUM cohort (≤10) → A gets 300k; same-day high-FMS admits grow the
+    cohort past 10 and push weak A outside top-10 + below median → tv=0.
+    Must not emit a zero-budget BUY for A.
     """
     px = 50_000.0
-    frames = {
-        "A": _ohlcv([px] * 60),
-        "B": _ohlcv([px] * 60),
-        "C": _ohlcv([px] * 60),
-        "N1": _ohlcv([px] * 60),
-        "N2": _ohlcv([px] * 60),
-        "N3": _ohlcv([px] * 60),
-    }
-    day = frames["A"].index[-1]
-    # U1..U10 occupy universe top-10 ranks (300k tier unused here).
-    scores = {f"U{i}": float(200 - i) for i in range(1, 11)}
-    scores.update({"N1": 100.0, "N2": 90.0, "N3": 80.0, "A": 50.0, "B": 40.0, "C": 30.0})
+    # 9 held ACCUM (all ≤10 → 300k) + 5 strong new admits → cohort of 14
+    held = [f"H{i}" for i in range(1, 10)]
+    news = [f"N{i}" for i in range(1, 6)]
+    frames = {t: _ohlcv([px] * 60) for t in held + news}
+    day = frames["H1"].index[-1]
+    scores = {f"H{i}": float(50 - 5 * (i - 1)) for i in range(1, 10)}  # 50,45,..10
+    scores.update({f"N{i}": float(100 - 5 * (i - 1)) for i in range(1, 6)})  # 100..80
     fms = pd.DataFrame({"FMS": scores})
-    # ACCUM cohort median of {50,40,30}=40 → A & B in potential_buys; C out.
-    # After N1..N3 admit, median of {50,40,30,100,90,80}=65 → A drops to tv=0.
-    positions = {"A": _accum("A"), "B": _accum("B"), "C": _accum("C")}
+    positions = {t: _accum(t) for t in held}
     engine = StrategyEngine(entry_gate=EntryGateConfig(gate_id=GATE_NONE))
     orders = engine.get_orders(day, positions, fms, frames, cash_balance=1e9)
     buys = [o for o in orders if o.signal_type == SignalType.BUY]
     by_ticker = {o.ticker: o for o in buys}
-    assert "A" not in by_ticker, "A must not BUY after recomputed tv=0"
+    assert "H9" not in by_ticker, "H9 must not BUY after falling outside cohort top-10"
     assert all((o.target_value or 0) > 0 for o in buys)
 
 

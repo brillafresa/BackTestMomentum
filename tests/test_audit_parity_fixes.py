@@ -104,18 +104,12 @@ def test_small_lot_sell_progresses_when_one_share_above_200k() -> None:
 
 def test_fms_penalty_never_gets_positive_budget() -> None:
     engine = StrategyEngine()
-    # Dead is universe rank 1 → would be 300k without penalty guard
+    # Sole ACCUM would be cohort top-1 → 300k without penalty guard
     fms = pd.DataFrame({"FMS": {"DEAD": -999.0, **{f"U{i}": float(i) for i in range(2, 12)}}})
-    ranks = fms["FMS"].rank(ascending=False, method="min")
-    assert engine._get_target_value("DEAD", fms, ranks, {"DEAD"}) == 0.0
-    # Majority -999 cohort: median -999 must still yield 0 for -999 names
+    assert engine._get_target_value("DEAD", fms, {"DEAD"}) == 0.0
+    # -999 inside a mixed ACCUM cohort still never gets a positive budget
     fms2 = pd.DataFrame({"FMS": {"A": -999.0, "B": -999.0, "C": 1.0}})
-    ranks2 = fms2["FMS"].rank(ascending=False, method="min")
-    # Pad so none is top-10 by adding dummy high ranks outside cohort
-    for i in range(1, 12):
-        fms2.loc[f"U{i}", "FMS"] = 100.0 - i
-    ranks2 = fms2["FMS"].rank(ascending=False, method="min")
-    assert engine._get_target_value("A", fms2, ranks2, {"A", "B", "C"}) == 0.0
+    assert engine._get_target_value("A", fms2, {"A", "B", "C"}) == 0.0
 
 
 # --- F13 ---

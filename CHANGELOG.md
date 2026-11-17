@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.13.15] - 2026-11-17
+
+### Changed
+- **Strategy (daily ACCUM budgets)**: 300k tier is now **ACCUM-cohort FMS top-10** (held `ACCUMULATING` + same-day admits; excludes `LIQUIDATING`), not universe-wide FMS rank. Else cohort median → 200k / 0. Cohort size ≤10 → all valid FMS get 300k. Tie-break: FMS desc, ticker asc, first 10.
+
+### Removed
+- Unused universe `fms_ranks` plumbing into `_get_target_value` / rescue / new-entry helpers (budget tiers no longer read global rank).
+
+### Docs / harness
+- `STRATEGY_DESCRIPTION.md`, `.cursorrules`, `HARNESS_RULES.md`, `docs/PRODUCTION_BASELINE.md`, `DEVELOPMENT.md`, `TODO.md`
+- `tests/test_accum_budget_tiers.py`, `tests/test_zero_budget_buy.py`, `tests/test_audit_parity_fixes.py` updated for cohort top-10
+
+### Verification (harness)
+- `python -m pytest tests/test_accum_budget_tiers.py tests/test_zero_budget_buy.py -q`
+- Full isolation suite: `python -m pytest tests/ -q`
+
 ## [v1.13.14] - 2026-11-16
 
 ### Changed

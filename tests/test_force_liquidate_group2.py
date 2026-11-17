@@ -65,7 +65,7 @@ def test_group2_liquidates_smaller_mark_bottom_half_first():
     n = 80
     day = _uptrend(n).index[-1]
 
-    # Pad universe so ACCUM names are outside FMS top-10
+    # Universe fillers (not held); Group2 uses ACCUM FMS median only
     scores = {f"U{i}": float(200 - i) for i in range(1, 11)}
     scores.update(
         {

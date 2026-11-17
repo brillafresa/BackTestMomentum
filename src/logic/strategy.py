@@ -179,30 +179,28 @@ class StrategyEngine:
         self,
         ticker: str,
         universe_fms: pd.DataFrame,
-        ranks: pd.Series,
         accumulating_tickers: set,
     ) -> float:
         """
-        Daily buy budget (KRW):
-        - Universe FMS rank ≤ 10 → 300,000
-        - Else, among accumulating_tickers (should include ``ticker``):
-          FMS >= cohort median → 200,000; else → 0 (no buy; stay ACCUMULATING)
+        Daily buy budget (KRW) from the **ACCUMULATING cohort** only
+        (``accumulating_tickers`` ∪ ``ticker``; caller excludes LIQUIDATING
+        and includes same-day admits). Not universe-wide FMS rank.
+
+        - Cohort top 10 by FMS (desc; ticker asc tie-break) → 300,000
+        - Else FMS >= cohort median → 200,000
+        - Else → 0 (no buy; stay ACCUMULATING)
+        - FMS ≤ -999 / NaN → 0 always
         """
         fms_val = -999.0
-        rank = 9999
         if ticker in universe_fms.index:
             fms_val = float(universe_fms.loc[ticker, "FMS"])
-            rank = float(ranks.get(ticker, 9999))
 
         # Tradeability penalty: never positive daily buy (incl. top-10 / median ties).
         if fms_val <= -999.0 or (fms_val != fms_val):
             return 0.0
 
-        if rank <= 10:
-            return 300_000.0
-
         cohort = set(accumulating_tickers) | {ticker}
-        vals = []
+        scores: Dict[str, float] = {}
         for t in cohort:
             if t in universe_fms.index:
                 v = float(universe_fms.loc[t, "FMS"])
@@ -211,10 +209,17 @@ class StrategyEngine:
             else:
                 continue
             if v == v:  # drop NaN
-                vals.append(v)
-        if not vals:
+                scores[t] = v
+        if ticker not in scores:
             return 0.0
-        median = float(np.median(vals))
+
+        # Stable top-10 cut so tied FMS still yield a finite 300k cohort.
+        ordered = sorted(scores.keys(), key=lambda t: (-scores[t], str(t)))
+        top10 = set(ordered[:10])
+        if ticker in top10:
+            return 300_000.0
+
+        median = float(np.median(list(scores.values())))
         if median != median:
             return 0.0
         if fms_val >= median:
@@ -249,7 +254,6 @@ class StrategyEngine:
         self,
         universe_fms: pd.DataFrame,
         positions: Dict[str, Position],
-        fms_ranks: pd.Series,
         potential_buys: List[str],
         buy_capital_needed: float,
         blocked_from_buy: set,
@@ -294,9 +298,7 @@ class StrategyEngine:
                     for t, pos in positions.items()
                     if pos.status == PositionStatus.ACCUMULATING
                 }
-                tv = self._get_target_value(
-                    ticker, universe_fms, fms_ranks, accum_now
-                )
+                tv = self._get_target_value(ticker, universe_fms, accum_now)
                 if self._within_buy_price_cap(
                     ticker, df, tv, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
                 ):
@@ -308,7 +310,6 @@ class StrategyEngine:
         self,
         universe_fms: pd.DataFrame,
         positions: Dict[str, Position],
-        fms_ranks: pd.Series,
         new_buys: List[str],
         potential_buys: List[str],
         buy_capital_needed: float,
@@ -391,7 +392,7 @@ class StrategyEngine:
                 ):
                     continue
 
-            tv = self._get_target_value(cand, universe_fms, fms_ranks, accum_set)
+            tv = self._get_target_value(cand, universe_fms, accum_set)
             df = data_map.get(cand)
             if df is not None and not self._within_buy_price_cap(
                 cand, df, tv, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
@@ -432,9 +433,7 @@ class StrategyEngine:
                    ) -> List[Order]:
         
         orders: List[Order] = []
-        
-        fms_ranks = universe_fms['FMS'].rank(ascending=False, method='min') if 'FMS' in universe_fms.columns else pd.Series(dtype=float)
-        
+
         positions_to_close_intraday: List[str] = []
         blocked_from_buy: set = set()
         intraday_proceeds_krw = 0.0
@@ -533,9 +532,7 @@ class StrategyEngine:
                         for t, pos in positions.items()
                         if pos.status == PositionStatus.ACCUMULATING
                     }
-                    tv = self._get_target_value(
-                        ticker, universe_fms, fms_ranks, accum_now
-                    )
+                    tv = self._get_target_value(ticker, universe_fms, accum_now)
                     if tv <= 0:
                         continue
                     df_acc = data_map.get(ticker)
@@ -549,7 +546,6 @@ class StrategyEngine:
         buy_capital_needed = self._rescue_liquidating_in_top50(
             universe_fms,
             positions,
-            fms_ranks,
             potential_buys,
             buy_capital_needed,
             blocked_from_buy,
@@ -571,7 +567,6 @@ class StrategyEngine:
         buy_capital_needed = self._append_new_entries(
             universe_fms,
             positions,
-            fms_ranks,
             new_buys,
             potential_buys,
             buy_capital_needed,
@@ -681,7 +676,7 @@ class StrategyEngine:
                         and t not in positions_to_close_intraday
                     } | set(new_buys)
                     buy_capital_needed -= self._get_target_value(
-                        tick, universe_fms, fms_ranks, accum_now | {tick}
+                        tick, universe_fms, accum_now | {tick}
                     )
 
                 curr_val = self._krw_value(
@@ -780,7 +775,6 @@ class StrategyEngine:
             buy_capital_needed = self._append_new_entries(
                 universe_fms,
                 positions,
-                fms_ranks,
                 new_buys,
                 potential_buys,
                 buy_capital_needed,
@@ -851,9 +845,7 @@ class StrategyEngine:
             if ticker in positions and positions[ticker].status == PositionStatus.LIQUIDATING:
                 continue
 
-            tv = self._get_target_value(
-                ticker, universe_fms, fms_ranks, accum_for_budget
-            )
+            tv = self._get_target_value(ticker, universe_fms, accum_for_budget)
             # Cohort median can rise after same-day admits; never emit tv<=0 BUY
             # (fill path used to treat 0 as +90k → 1-share buys under 90k KRW).
             if tv <= 0:
