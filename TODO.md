@@ -2,10 +2,10 @@
 
 Use the repository issue tracker for concrete tasks. This file is only a signpost so newcomers know where work is tracked.
 
-- No in-repo checklist is maintained here; see **CHANGELOG.md** for shipped work (latest: **v1.15.2** — Rescue = FMS ≥ 1.5).
+- No in-repo checklist is maintained here; see **CHANGELOG.md** for shipped work (latest: **v1.15.4** — Rescue = FMS ≥ 1.5 stop-sells; then §3.B cuts).
 - Live vs lab axes: **docs/PRODUCTION_BASELINE.md**.
 - Verification policy: **HARNESS_RULES.md** (SSOT); AI project rules: **`.cursorrules`**; harness map: **DEVELOPMENT.md**.
-- v1.15.2 harness quick-check: `pytest tests/test_strategy_doc_parity.py tests/test_new_entry_top20.py -q`
+- v1.15.4 harness quick-check: `pytest tests/test_strategy_doc_parity.py tests/test_new_entry_top20.py -q`
 - v1.15.0 harness quick-check: `pytest tests/test_accum_budget_tiers.py tests/test_trend_exit_gate.py tests/test_new_entry_top20.py -q`
 - v1.14.0 harness quick-check: `pytest tests/test_tradeability_med3.py tests/test_fms_alive_pullback.py tests/test_new_entry_top20.py -q`
 - v1.13.16 harness quick-check: `pytest tests/test_fms_panel_coverage.py -q`
@@ -14,8 +14,10 @@ Use the repository issue tracker for concrete tasks. This file is only a signpos
 
 | Version | Logic | Harness | How verified |
 |---------|-------|---------|--------------|
-| v1.15.2 | Rescue = FMS ≥ 1.5; then §3.B cuts | `test_strategy_doc_parity`, `test_new_entry_top20` | hold-band ACCUM+no buy; full slots ok; FMS&lt;1.5 stays LIQ |
-| v1.15.1 | Rescue = §3.B admit only (superseded by v1.15.2) | `test_strategy_doc_parity` | — |
+| v1.15.4 | Rescue = FMS ≥ 1.5 stop-sells; then §3.B cuts | `test_strategy_doc_parity`, `test_new_entry_top20` | 0.9 LIQ; 2.0 ACCUM+0; 5/9→200k/300k; Tradeable=False→0 buy |
+| v1.15.3 | Rescue = §3.B admit only (superseded — misread intent) | — | — |
+| v1.15.2 | Rescue = FMS ≥ 1.5 (intent restored as v1.15.4) | — | — |
+| v1.15.1 | Rescue = §3.B admit (interim) | — | — |
 | v1.15.0 | Absolute FMS cuts 7.5/4.5/1.5 + trend exit FMS&lt;1.5 | `test_accum_budget_tiers`, `test_trend_exit_gate`, `test_new_entry_top20`, `test_zero_budget_buy` | cut boundaries; Tradeable→0; exit LIQUIDATING; admit tv&gt;0 only ≥4.5 |
 | v1.14.0 | Pure FMS + Tradeable/Filter_Status (no −999 overwrite) | `test_tradeability_med3`, `test_fms_alive_pullback`, `test_new_entry_top20`, budget/audit packs | DQ → Tradeable=False, finite FMS; disqualified no-op; non-tradeable blocked |
 | v1.13.16 | No FMS coverage eject; `MIN_BACKTEST_START` | `tests/test_fms_panel_coverage.py` | short US kept on long KR panel; MC starts ≥ floor |

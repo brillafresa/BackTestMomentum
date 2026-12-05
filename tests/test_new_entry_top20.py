@@ -8,8 +8,7 @@ Lock ``StrategyEngine._append_new_entries`` (unheld admits only):
 - Candidate must rank ≤20 by pure FMS among (ACCUM ∪ same-day admits ∪ cand)
 - ``Tradeable == False`` blocks admits even with top FMS
 - Unheld admits require tv>0 → FMS >= 4.5 (absolute cut) after Tradeable
-- LIQUIDATING resume is **not** via this path (see Rescue FMS ≥ 1.5 in
-  ``test_strategy_doc_parity.py`` / ``_rescue_liquidating_above_exit``)
+- LIQUIDATING resume is separate: FMS ≥ 1.5 stop-sells (see doc-parity harness)
 
 How to run
 ----------
@@ -141,9 +140,9 @@ def test_strong_candidate_enters_even_with_fullish_strong_book():
     assert "STAR" in buy_tickers
 
 
-def test_liquidating_rescued_when_fms_ge_exit():
-    """LIQUIDATING resumes ACCUM on FMS >= 1.5 (not via new-entry Top20 admit)."""
-    scores = {"LIQ": 3.0, "NEW": 5.0, "WEAK": 1.0}  # hold-band rescue
+def test_liquidating_rescued_on_fms_ge_exit_even_hold_band():
+    """LIQUIDATING with FMS≥1.5 (hold-band) → ACCUM, no BUY (not Top20-gated)."""
+    scores = {"LIQ": 3.0, "NEW": 5.0, "WEAK": 1.0}
     fms = _fms(scores)
     data_map = {t: _ohlcv(close=50.0) for t in scores}
     day = next(iter(data_map.values())).index[-1]

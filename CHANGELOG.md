@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.15.4] - 2026-12-05
+
+### Changed
+- **Rescue (clarified)**: `FMS ≥ 1.5` stops installment sells → `ACCUMULATING` (excl. same-day `newly_liquidating`). **Not** Top20/slot/vol new-entry gated. After rescue, §3.B absolute cuts apply unchanged (hold → 0; ≥4.5 → 200k; ≥7.5 → 300k). New-entry path remains **unheld-only**. Tradeable ignored for exit/rescue; still gates daily buy budget and new admits (Momentum v5.1.0).
+
+### Verification (harness)
+- Rescue matrix: FMS 0.9 stays LIQ+sell; 2.0 → ACCUM+no buy; 5/9 → 200k/300k; Tradeable=False + FMS≥1.5 → ACCUM+no buy — `tests/test_strategy_doc_parity.py`
+- New-entry unheld-only + Tradeable gate — `tests/test_new_entry_top20.py`
+- Absolute cuts / trend exit — `tests/test_accum_budget_tiers.py`, `tests/test_trend_exit_gate.py`
+- Full isolation: `python -m pytest tests/ -q` then `python scripts/run_harness_smoke.py`
+
+## [v1.15.3] - 2026-12-05
+
+### Changed
+- **Rescue (방안 A, superseded by v1.15.4)**: Had tied LIQUIDATING resume to §3.B new-entry admit only. User intent is stop-sells on FMS≥1.5, then §3.B budgets — restored in v1.15.4.
+- **STRATEGY §2**: Replace stale “상위 50 / FMS&gt;0” wording with Top20 + absolute cuts 7.5/4.5/1.5.
+
+### Verification (harness)
+- `python -m pytest tests/test_strategy_doc_parity.py tests/test_new_entry_top20.py -q`
+- Full isolation: `python -m pytest tests/ -q` then `python scripts/run_harness_smoke.py`
+
 ## [v1.15.2] - 2026-12-05
 
 ### Changed

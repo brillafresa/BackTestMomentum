@@ -3,8 +3,9 @@ Harness: STRATEGY_DESCRIPTION.md §§3–5 trading-rule parity (doc is SSOT).
 
 Purpose
 -------
-Lock liquidation slices, Rescue (FMS ≥ 1.5 → stop sells; then §3.B budgets),
-trailing activation, and related doc/code edges with Mock OHLCV/FMS only.
+Lock liquidation slices, Rescue (FMS ≥ 1.5 → stop installment sells; then
+§3.B absolute cuts for 0/200k/300k — NOT Top20 new-entry gated), trailing
+activation, and related doc/code edges with Mock OHLCV/FMS only.
 
 How to run
 ----------
@@ -130,7 +131,7 @@ def test_liquidation_size_mode_frozen_at_start_not_current_mark():
 
 
 def test_newly_force_liquidated_not_rescued_same_day():
-    """Priority-3 force-liquidate must not be undone by same-day FMS>=1.5 rescue."""
+    """Priority-3 force-liquidate must not be undone by same-day FMS≥1.5 rescue."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -155,8 +156,8 @@ def test_newly_force_liquidated_not_rescued_same_day():
         assert positions[t].newly_liquidating is True
 
 
-def test_liquidating_below_exit_stays_liquidating():
-    """FMS < 1.5 keeps LIQUIDATING (rescue threshold not met)."""
+def test_liquidating_below_exit_keeps_selling():
+    """FMS < 1.5 stays LIQUIDATING (installment sells continue)."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -174,13 +175,16 @@ def test_liquidating_below_exit_stays_liquidating():
         liquidation_start_shares=5,
         liquidation_start_total_val=500.0,
     )
-    fms = pd.DataFrame({"FMS": [1.0]}, index=["WEAK.KS"])
-    engine.get_orders(day, {"WEAK.KS": pos}, fms, {"WEAK.KS": flat}, cash_balance=1e9)
+    fms = pd.DataFrame({"FMS": [0.9]}, index=["WEAK.KS"])
+    orders = engine.get_orders(
+        day, {"WEAK.KS": pos}, fms, {"WEAK.KS": flat}, cash_balance=1e9
+    )
     assert pos.status == PositionStatus.LIQUIDATING
+    assert any(o.signal_type == SignalType.SELL for o in orders)
 
 
-def test_liquidating_hold_band_rescued_without_buy():
-    """1.5 ≤ FMS < 4.5 → ACCUM (stop sells) but tv=0 so no BUY."""
+def test_liquidating_hold_band_stops_sells_without_buy():
+    """1.5 ≤ FMS < 4.5 → ACCUM (stop sells) + §3.B tv=0 (no BUY)."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -198,19 +202,17 @@ def test_liquidating_hold_band_rescued_without_buy():
         liquidation_start_shares=5,
         liquidation_start_total_val=500.0,
     )
-    fms = pd.DataFrame({"FMS": [3.0]}, index=["HOLD.KS"])  # hold band
+    fms = pd.DataFrame({"FMS": [2.0]}, index=["HOLD.KS"])
     orders = engine.get_orders(
         day, {"HOLD.KS": pos}, fms, {"HOLD.KS": flat}, cash_balance=1e9
     )
     assert pos.status == PositionStatus.ACCUMULATING
-    buys = [o for o in orders if o.signal_type == SignalType.BUY]
-    sells = [o for o in orders if o.signal_type == SignalType.SELL]
-    assert not buys
-    assert not sells
+    assert not any(o.signal_type == SignalType.BUY for o in orders)
+    assert not any(o.signal_type == SignalType.SELL for o in orders)
 
 
-def test_rescue_not_gated_on_free_accum_slot():
-    """FMS >= 1.5 rescue runs even when ACCUM slots are full (excess → Priority-3)."""
+def test_rescue_not_gated_on_top20_or_slot():
+    """FMS ≥ 1.5 stops sells even when ACCUM slots are full (not Top20 admit)."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -231,15 +233,15 @@ def test_rescue_not_gated_on_free_accum_slot():
             liquidation_start_total_val=500.0,
         ),
     }
-    # RESCUE stronger than SLOT so over-capacity force-liq hits SLOT, not RESCUE.
+    # RESCUE stronger so over-capacity Priority-3 hits SLOT, not RESCUE.
     fms = pd.DataFrame({"FMS": [8.0, 3.0]}, index=["RESCUE", "SLOT"])
     data_map = {"SLOT": flat, "RESCUE": flat.copy()}
     engine.get_orders(day, positions, fms, data_map, cash_balance=1e9)
     assert positions["RESCUE"].status == PositionStatus.ACCUMULATING
 
 
-def test_rescue_then_accum_budget_when_fms_ge_45():
-    """After FMS>=1.5 rescue, FMS>=4.5 follows §3.B buy budget."""
+def test_rescue_then_accum_budget_tiers():
+    """After FMS≥1.5 rescue, §3.B cuts size buys (5.0→200k, 9.0→300k)."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -247,9 +249,10 @@ def test_rescue_then_accum_budget_when_fms_ge_45():
     )
     flat = _flat(60, 100.0)
     day = flat.index[-1]
-    positions = {
-        "RESCUE": Position(
-            "RESCUE",
+
+    def _liq(ticker: str) -> Position:
+        return Position(
+            ticker,
             shares=5,
             avg_price=50.0,
             total_invested=250.0,
@@ -257,15 +260,51 @@ def test_rescue_then_accum_budget_when_fms_ge_45():
             status=PositionStatus.LIQUIDATING,
             liquidation_start_shares=5,
             liquidation_start_total_val=500.0,
-        ),
-    }
-    fms = pd.DataFrame({"FMS": [8.0]}, index=["RESCUE"])
-    orders = engine.get_orders(
-        day, positions, fms, {"RESCUE": flat}, cash_balance=1e9
+        )
+
+    pos5 = _liq("T5")
+    orders5 = engine.get_orders(
+        day, {"T5": pos5}, pd.DataFrame({"FMS": [5.0]}, index=["T5"]), {"T5": flat}, cash_balance=1e9
     )
-    assert positions["RESCUE"].status == PositionStatus.ACCUMULATING
-    buys = [o for o in orders if o.signal_type == SignalType.BUY and o.ticker == "RESCUE"]
-    assert buys and buys[0].target_value == 300_000.0
+    assert pos5.status == PositionStatus.ACCUMULATING
+    buys5 = [o for o in orders5 if o.signal_type == SignalType.BUY and o.ticker == "T5"]
+    assert buys5 and buys5[0].target_value == 200_000.0
+
+    pos9 = _liq("T9")
+    orders9 = engine.get_orders(
+        day, {"T9": pos9}, pd.DataFrame({"FMS": [9.0]}, index=["T9"]), {"T9": flat.copy()}, cash_balance=1e9
+    )
+    assert pos9.status == PositionStatus.ACCUMULATING
+    buys9 = [o for o in orders9 if o.signal_type == SignalType.BUY and o.ticker == "T9"]
+    assert buys9 and buys9[0].target_value == 300_000.0
+
+
+def test_rescue_ignores_tradeable_but_budget_respects_it():
+    """FMS≥1.5 + Tradeable=False → stop sells (ACCUM) but tv=0 (no BUY)."""
+    from src.logic.entry_gate import EntryGateConfig, GATE_NONE
+
+    engine = StrategyEngine(
+        max_positions=5, entry_gate=EntryGateConfig(gate_id=GATE_NONE)
+    )
+    flat = _flat(60, 100.0)
+    day = flat.index[-1]
+    pos = Position(
+        "NT.KS",
+        shares=5,
+        avg_price=50.0,
+        total_invested=250.0,
+        highest_3d_median=50.0,
+        status=PositionStatus.LIQUIDATING,
+        liquidation_start_shares=5,
+        liquidation_start_total_val=500.0,
+    )
+    fms = pd.DataFrame({"FMS": [2.0], "Tradeable": [False]}, index=["NT.KS"])
+    orders = engine.get_orders(
+        day, {"NT.KS": pos}, fms, {"NT.KS": flat}, cash_balance=1e9
+    )
+    assert pos.status == PositionStatus.ACCUMULATING
+    assert not any(o.signal_type == SignalType.BUY for o in orders)
+    assert not any(o.signal_type == SignalType.SELL for o in orders)
 
 
 # --- Trailing: prior-day 3d median activation ---

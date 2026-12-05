@@ -108,7 +108,7 @@ class StrategyEngine:
     def meets_rescue_gate(
         self, ticker: str, universe_fms: pd.DataFrame
     ) -> bool:
-        """Rescue: finite pure FMS >= FMS_CUT_EXIT (1.5). Inverse of trend exit."""
+        """Stop installment sells when finite FMS >= FMS_CUT_EXIT (1.5)."""
         fms_val = self._finite_fms(ticker, universe_fms)
         if fms_val is None:
             return False
@@ -122,9 +122,9 @@ class StrategyEngine:
         positions_to_close_intraday: List[str],
     ) -> None:
         """
-        Stop installment liquidation when FMS recovers to >= 1.5.
-        Same-day newly_liquidating names are excluded. Not slot-gated;
-        subsequent §3.B budgets decide whether buys resume (hold band → 0).
+        FMS >= 1.5 → stop installment liquidation (→ ACCUMULATING).
+        Not Top20 / slot / vol gated. Same-day newly_liquidating excluded.
+        Subsequent §3.B absolute cuts decide 0 / 200k / 300k buys.
         """
         closed = set(positions_to_close_intraday)
         for ticker, p in positions.items():
@@ -302,8 +302,8 @@ class StrategyEngine:
         NEW_ENTRY_RANK_LIMIT among (current ACCUMULATING + same-day admits +
         candidate), is Tradeable, passes the entry gate, has positive buy
         budget (FMS >= FMS_CUT_200K), and passes the +90k price cap.
-        Limited by remaining_spots. LIQUIDATING resume is handled separately
-        by ``_rescue_liquidating_above_exit`` (FMS >= 1.5).
+        Limited by remaining_spots. LIQUIDATING stop-sells are handled by
+        ``_rescue_liquidating_above_exit`` (FMS >= 1.5), not this path.
         """
         if remaining_spots <= 0 or len(universe_fms) == 0:
             return buy_capital_needed
@@ -470,7 +470,7 @@ class StrategyEngine:
                         if prior_3d_median > p.highest_3d_median:
                             p.highest_3d_median = prior_3d_median
         
-        # Rescue before ACCUM budgets so recovered names follow §3.B cuts today.
+        # Stop installment sells when FMS recovers to >= 1.5 (before §3.B budgets).
         self._rescue_liquidating_above_exit(
             positions,
             universe_fms,

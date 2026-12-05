@@ -80,7 +80,7 @@ def test_trailing_half_blocks_same_day_rebuy():
     df.loc[day, "Low"] = 90.0
     df.loc[day, "Open"] = 117.0
     df.loc[day, "Close"] = 95.0
-    # Keep above EMA50 so not force-liquidated by trend; short history → nan EMA ok
+    # FMS >= 1.5 so Priority-2 trend exit does not fire; trail path under test.
     pos = Position(
         ticker="MOCKA",
         shares=100,
