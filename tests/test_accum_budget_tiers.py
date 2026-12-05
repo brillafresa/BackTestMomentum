@@ -19,7 +19,8 @@ Contract
 --------
 - Cohort FMS top 10 (FMS desc, ticker asc tie-break) → 300,000 KRW
 - Else, FMS >= cohort median → 200,000 KRW
-- Else (below median, incl. -999) → 0 (no daily buy; stay ACCUM)
+- Else (below median) → 0 (no daily buy; stay ACCUM)
+- Tradeable == False → 0 even with high pure FMS
 - Cohort size ≤ 10 with valid FMS → all get 300k (each in top-10 cut)
 """
 
@@ -90,8 +91,9 @@ def test_outside_cohort_top10_below_median_gets_0() -> None:
         assert engine._get_target_value(f"T{i}", fms, accum) == 0.0
 
 
-def test_minus_999_never_positive_budget() -> None:
-    fms = _fms({"STRONG": 5.0, "DEAD": -999.0})
+def test_non_tradeable_never_positive_budget() -> None:
+    fms = _fms({"STRONG": 5.0, "DEAD": 9.0})
+    fms["Tradeable"] = pd.Series({"STRONG": True, "DEAD": False})
     engine = StrategyEngine()
     assert engine._get_target_value("DEAD", fms, {"STRONG", "DEAD"}) == 0.0
     assert engine._get_target_value("DEAD", fms, {"DEAD"}) == 0.0

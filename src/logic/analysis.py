@@ -1,15 +1,17 @@
-"""Financial Momentum Score (FMS) calculator — Momentum v5.0.0 alive_pullback.
+"""Financial Momentum Score (FMS) calculator — Momentum v5 alive_pullback.
 
 Public entry: ``FMSCalculator.calculate_fms``. Scoring is absolute nonlinear
 (``src.logic.fms_features``); ``reference_tickers`` is accepted for API
 compatibility with the backtester but does not affect the score.
+
+Since Momentum v5.1.0 / BackTest v1.14.0, tradeability is expressed as
+``Tradeable`` + ``Filter_Status`` — FMS is never overwritten with -999.
 """
 
 from __future__ import annotations
 
-from typing import Dict, Mapping, Optional, Set
+from typing import Dict, Mapping, Optional, Set, Tuple
 
-import numpy as np
 import pandas as pd
 
 from src.logic.fms_features import (
@@ -24,30 +26,31 @@ from src.logic.fms_indicators import (
     mask_non_positive_prices,
     rolling_close_median,
 )
+from src.logic.tradeable import coerce_tradeable
 
 
 class FMSCalculator:
     """Calculates FMS for a batch of stocks (Momentum v5 alive_pullback)."""
 
     @staticmethod
-    def calculate_tradeability_filters(df: pd.DataFrame) -> bool:
+    def evaluate_tradeability(df: pd.DataFrame) -> Tuple[bool, str]:
         """
-        Returns True if DISQUALIFIED.
+        Return ``(disqualified, filter_status)``.
 
         Mirrors Momentum ``core.tradeability.calculate_tradeability_filters``
-        (v5.0.15): fatal TR/prev_close > 30% in 63d; repeated downside
-        (low / MED3(close)_t - 1) < -7% on >=4 of last 20 sessions.
+        (v5.0.15 rules, v5.1.0 status strings): fatal TR/prev_close > 30% in 63d;
+        repeated downside (low / MED3(close)_t - 1) < -7% on >=4 of last 20.
         """
         if df is None or df.empty:
-            return True
+            return True, "OHLC 데이터 부족"
         if not all(c in df.columns for c in ("High", "Low", "Close")):
-            return True
+            return True, "OHLC 데이터 부족"
 
         high = df["High"].dropna()
         low = df["Low"].dropna()
         close = df["Close"].dropna()
         if len(close) < 63:
-            return True
+            return True, "데이터 기간 부족 (63일 미만)"
 
         prev_close = close.shift(1)
         prev_high = high.shift(1)
@@ -77,14 +80,26 @@ class FMSCalculator:
         daily_downside_risk = (low_fixed / med3) - 1.0
 
         extreme_days = daily_true_range_vol.tail(63)
-        if (extreme_days > 0.30).any():
-            return True
-
+        extreme_hits = extreme_days[extreme_days > 0.30]
         severe_days = daily_downside_risk.tail(20)
-        if (severe_days < -0.07).sum() >= 4:
-            return True
+        severe_hits = severe_days[severe_days < -0.07]
 
-        return False
+        reasons = []
+        if len(extreme_hits) > 0:
+            reasons.append(f"치명적 변동성 ({len(extreme_hits)}일 30% 초과)")
+        if len(severe_hits) >= 4:
+            reasons.append(
+                f"반복적 하방리스크 ({len(severe_hits)}일 MED3대비 -7% 미만)"
+            )
+
+        if reasons:
+            return True, "; ".join(reasons)
+        return False, "정상"
+
+    @staticmethod
+    def calculate_tradeability_filters(df: pd.DataFrame) -> bool:
+        """Returns True if DISQUALIFIED (bool wrapper over :meth:`evaluate_tradeability`)."""
+        return FMSCalculator.evaluate_tradeability(df)[0]
 
     @staticmethod
     def _symbol_region(sym: str) -> str:
@@ -138,9 +153,11 @@ class FMSCalculator:
         """
         data_map: {ticker: OHLCV history up to current date}
 
-        Scores Momentum v5.0.0 ``alive_pullback`` absolute FMS on KRW-scaled
-        prices. ``reference_tickers`` is ignored for scoring (API compat).
-        Tradeability failures receive ``FMS = -999``.
+        Scores Momentum ``alive_pullback`` absolute FMS on KRW-scaled prices.
+        ``reference_tickers`` is ignored for scoring (API compat).
+
+        Tradeability is ``Tradeable`` (bool) + ``Filter_Status`` (str). FMS is
+        never overwritten with -999 (Momentum v5.1.0).
 
         ``params`` injects alive_pullback weights (lab / gate BT). Default
         ``None`` uses frozen PRODUCTION params — never overwrite those in place
@@ -156,12 +173,15 @@ class FMSCalculator:
         fid = formula_id or PRODUCTION_FORMULA_ID
 
         series_map: Dict[str, pd.Series] = {}
+        filter_status: Dict[str, str] = {}
         disqualified: Set[str] = set()
 
         for ticker_sym, df in data_map.items():
             if df is None or df.empty:
                 continue
-            if len(df) < 63 or FMSCalculator.calculate_tradeability_filters(df):
+            is_dq, reason = FMSCalculator.evaluate_tradeability(df)
+            filter_status[ticker_sym] = reason
+            if is_dq:
                 disqualified.add(ticker_sym)
             s = FMSCalculator._krw_price_series_for_fms(
                 ticker_sym, df, fx_usdkrw, fx_jpykrw, fx_hkdkrw
@@ -171,11 +191,7 @@ class FMSCalculator:
             series_map[ticker_sym] = s
 
         if not series_map:
-            if not disqualified:
-                return pd.DataFrame()
-            return pd.DataFrame(
-                {"FMS": [-999.0] * len(disqualified)}, index=sorted(disqualified)
-            ).sort_values("FMS", ascending=False)
+            return pd.DataFrame()
 
         prices_krw = mask_non_positive_prices(pd.DataFrame(series_map))
         # Momentum v5.0.2 native as-of: do not invent bars past each symbol's last print
@@ -191,9 +207,8 @@ class FMSCalculator:
             return pd.DataFrame()
 
         if fid == PRODUCTION_FORMULA_ID:
-            fms = score_production_fms_features(
-                features, disqualified_symbols=disqualified, params=params
-            )
+            # Pure alive_pullback; Tradeable is stamped below (not via scorer).
+            fms = score_production_fms_features(features, params=params)
         else:
             use_params = (
                 PRODUCTION_ALIVE_PULLBACK_PARAMS if params is None else params
@@ -206,8 +221,6 @@ class FMSCalculator:
                 from src.logic.fms_lab.formulas_l2 import score_l2
 
                 fms = score_l2(fid, features, use_params)
-            if disqualified:
-                fms.loc[fms.index.intersection(disqualified)] = -999.0
             fms = fms.rename("FMS")
 
         from src.logic.fms_lab.formulas_l3 import L3_EXTRA_COLUMNS
@@ -231,6 +244,20 @@ class FMSCalculator:
         keep_cols = list(dict.fromkeys(keep_cols))
         out = features.reindex(columns=keep_cols).copy()
         out["FMS"] = fms
-        for t in disqualified:
-            out.loc[t, "FMS"] = -999.0
+
+        # Tradeable / Filter_Status (Momentum v5.1.0). Pure FMS never overwritten.
+        status_series = pd.Series(
+            {t: filter_status.get(t, "정상") for t in out.index},
+            name="Filter_Status",
+        )
+        tradeable_series = pd.Series(
+            {
+                t: (t not in disqualified)
+                for t in out.index
+            },
+            name="Tradeable",
+        )
+        # Fail-closed coerce on any unexpected cell shapes
+        out["Tradeable"] = tradeable_series.map(coerce_tradeable).astype(bool)
+        out["Filter_Status"] = status_series.reindex(out.index, fill_value="정상")
         return out.sort_values("FMS", ascending=False)

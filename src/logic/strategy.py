@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from src.logic.currency import fx_rate_to_krw, has_bar_on, local_to_krw
 from src.logic.entry_gate import EntryGateConfig, GATE_NONE, passes_entry_gate
+from src.logic.tradeable import is_tradeable_in_frame
 
 
 class PositionStatus(Enum):
@@ -189,14 +190,14 @@ class StrategyEngine:
         - Cohort top 10 by FMS (desc; ticker asc tie-break) → 300,000
         - Else FMS >= cohort median → 200,000
         - Else → 0 (no buy; stay ACCUMULATING)
-        - FMS ≤ -999 / NaN → 0 always
+        - Tradeable == False / FMS NaN → 0 always (Momentum v5.1.0)
         """
-        fms_val = -999.0
+        fms_val = float("nan")
         if ticker in universe_fms.index:
             fms_val = float(universe_fms.loc[ticker, "FMS"])
 
-        # Tradeability penalty: never positive daily buy (incl. top-10 / median ties).
-        if fms_val <= -999.0 or (fms_val != fms_val):
+        # Non-tradeable / missing score: never positive daily buy (적립중단).
+        if not is_tradeable_in_frame(universe_fms, ticker) or (fms_val != fms_val):
             return 0.0
 
         cohort = set(accumulating_tickers) | {ticker}
@@ -380,6 +381,10 @@ class StrategyEngine:
                 else:
                     break
             if rank > self.NEW_ENTRY_RANK_LIMIT:
+                continue
+
+            # Momentum v5.1.0: new admits require Tradeable == True.
+            if not is_tradeable_in_frame(universe_fms, cand):
                 continue
 
             # Entry survival gate (Score B): after Top20, before price-cap.
@@ -636,9 +641,10 @@ class StrategyEngine:
                 else:
                     r1m = (close / df["Close"].iloc[0]) - 1.0
 
-                fms_val = -999.0
+                fms_val = float("nan")
                 if ticker in universe_fms.index:
-                    fms_val = universe_fms.loc[ticker, "FMS"]
+                    fms_val = float(universe_fms.loc[ticker, "FMS"])
+                tradeable = is_tradeable_in_frame(universe_fms, ticker)
 
                 cand_info.append(
                     {
@@ -648,6 +654,7 @@ class StrategyEngine:
                         "ema20": ema20,
                         "r1m": r1m,
                         "fms": fms_val,
+                        "tradeable": tradeable,
                     }
                 )
 
@@ -703,7 +710,8 @@ class StrategyEngine:
                 if np.isnan(c["ema50"]) or np.isnan(c["ema20"]):
                     continue
                 midpoint = (c["ema50"] + c["ema20"]) / 2.0
-                if c["fms"] <= -999.0 and c["price"] > midpoint:
+                # Non-tradeable above midpoint: skip Group1 (doc exception).
+                if (not c.get("tradeable", True)) and c["price"] > midpoint:
                     continue
                 if c["price"] < midpoint:
                     group1_cands.append(c)
@@ -745,10 +753,10 @@ class StrategyEngine:
                     df = data_map.get(t)
                     if df is None or len(df) == 0:
                         continue
-                    fms_val = -999.0
+                    fms_val = float("nan")
                     if t in universe_fms.index:
                         fms_val = float(universe_fms.loc[t, "FMS"])
-                    if fms_val >= cohort_median:
+                    if fms_val != fms_val or fms_val >= cohort_median:
                         continue
                     close = float(df["Close"].iloc[-1])
                     mark_krw = self._krw_value(
@@ -850,7 +858,7 @@ class StrategyEngine:
             # (fill path used to treat 0 as +90k → 1-share buys under 90k KRW).
             if tv <= 0:
                 continue
-            fms_val = -999.0
+            fms_val = float("-inf")
             if len(universe_fms) > 0 and ticker in universe_fms.index:
                 fms_val = float(universe_fms.loc[ticker, "FMS"])
 

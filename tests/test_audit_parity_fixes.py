@@ -9,8 +9,9 @@ F3  Intraday hard-stop tickers do not consume ACCUM slots
 F5  Group 1 midpoint pool = all ACCUM (incl. tv=0 bottom half)
 F6  Trailing HWM uses post-entry closes only
 F7  Rescue cancels pending next-open SELL for that ticker
-F8  FMS ≤ -999 never gets 200k/300k daily budget
+F8  Tradeable == False never gets 200k/300k daily budget
 F13 Trailing on 1-share position sells that share (progress)
+G1x Non-tradeable above midpoint skipped in Group 1
 
 How to run
 ----------
@@ -104,11 +105,20 @@ def test_small_lot_sell_progresses_when_one_share_above_200k() -> None:
 
 def test_fms_penalty_never_gets_positive_budget() -> None:
     engine = StrategyEngine()
-    # Sole ACCUM would be cohort top-1 → 300k without penalty guard
-    fms = pd.DataFrame({"FMS": {"DEAD": -999.0, **{f"U{i}": float(i) for i in range(2, 12)}}})
+    # Sole ACCUM would be cohort top-1 → 300k without Tradeable guard
+    fms = pd.DataFrame(
+        {
+            "FMS": {"DEAD": 99.0, **{f"U{i}": float(i) for i in range(2, 12)}},
+            "Tradeable": {"DEAD": False, **{f"U{i}": True for i in range(2, 12)}},
+        }
+    )
     assert engine._get_target_value("DEAD", fms, {"DEAD"}) == 0.0
-    # -999 inside a mixed ACCUM cohort still never gets a positive budget
-    fms2 = pd.DataFrame({"FMS": {"A": -999.0, "B": -999.0, "C": 1.0}})
+    fms2 = pd.DataFrame(
+        {
+            "FMS": {"A": 50.0, "B": 40.0, "C": 1.0},
+            "Tradeable": {"A": False, "B": False, "C": True},
+        }
+    )
     assert engine._get_target_value("A", fms2, {"A", "B", "C"}) == 0.0
 
 
@@ -199,6 +209,37 @@ def test_hard_stop_ticker_excluded_from_slot_count() -> None:
 
 
 # --- F5 ---
+
+
+def test_group1_skips_non_tradeable_above_midpoint() -> None:
+    """Tradeable=False + price > midpoint must not enter Group 1 pool."""
+    engine = StrategyEngine(
+        max_positions=1, entry_gate=EntryGateConfig(gate_id=GATE_NONE)
+    )
+    n = 80
+    # Strong uptrend so close stays above EMA midpoint.
+    held = _uptrend(n, last=200.0)
+    day = held.index[-1]
+    fms = pd.DataFrame(
+        {
+            "FMS": {"HELD": 10.0, "ENTER": 90.0},
+            "Tradeable": {"HELD": False, "ENTER": True},
+        }
+    )
+    positions = {
+        "HELD": Position(
+            "HELD",
+            shares=10,
+            avg_price=50.0,
+            total_invested=500.0,
+            highest_3d_median=0.0,
+            status=PositionStatus.ACCUMULATING,
+            lots=[BuyLot(held.index[0], 50.0, 10)],
+        )
+    }
+    data_map = {"HELD": held, "ENTER": _ohlcv([50.0] * n)}
+    engine.get_orders(day, positions, fms, data_map, cash_balance=1e9)
+    assert positions["HELD"].status == PositionStatus.ACCUMULATING
 
 
 def test_group1_can_force_liquidate_bottom_half_tv0() -> None:

@@ -17,6 +17,7 @@ from src.logic.fms_features import (
     PRODUCTION_FORMULA_ID,
     build_panel_feature_frame,
     score_alive_pullback_from_params,
+    score_legacy_sparse_fms_features,
     score_production_fms_features,
 )
 from tests.harness import mock_fx, mock_master_list, mock_storage
@@ -79,7 +80,8 @@ def test_alive_pullback_synthetic_golden() -> None:
     assert float(score.iloc[0]) == pytest.approx(SYN_ALIVE_PULLBACK_FMS, rel=1e-9)
 
 
-def test_disqualification_forces_minus_999() -> None:
+def test_disqualified_symbols_is_noop_for_production() -> None:
+    """Momentum v5.1.0: disqualified_symbols does not overwrite pure FMS."""
     idx = pd.date_range("2024-01-01", periods=80, freq="B")
     prices = pd.DataFrame(
         {
@@ -89,9 +91,27 @@ def test_disqualification_forces_minus_999() -> None:
         index=idx,
     )
     feats = build_panel_feature_frame(prices)
-    scores = score_production_fms_features(feats, disqualified_symbols={"BAD"})
-    assert scores.loc["BAD"] == pytest.approx(-999.0)
-    assert scores.loc["OK"] != pytest.approx(-999.0)
+    plain = score_production_fms_features(feats)
+    with_dq = score_production_fms_features(feats, disqualified_symbols={"BAD"})
+    assert float(with_dq.loc["BAD"]) == pytest.approx(float(plain.loc["BAD"]))
+    assert float(with_dq.loc["OK"]) == pytest.approx(float(plain.loc["OK"]))
+    assert float(with_dq.loc["BAD"]) != pytest.approx(-999.0)
+
+
+def test_legacy_sparse_still_applies_minus_999() -> None:
+    """Archive sparse scorer retains -999 overwrite (not production path)."""
+    idx = pd.date_range("2024-01-01", periods=80, freq="B")
+    prices = pd.DataFrame(
+        {
+            "OK": 100.0 * np.exp(np.cumsum(np.full(80, 0.003))),
+            "BAD": 100.0 * np.exp(np.cumsum(np.full(80, 0.003))),
+        },
+        index=idx,
+    )
+    feats = build_panel_feature_frame(prices)
+    scores = score_legacy_sparse_fms_features(feats, disqualified_symbols={"BAD"})
+    assert float(scores.loc["BAD"]) == pytest.approx(-999.0)
+    assert float(scores.loc["OK"]) != pytest.approx(-999.0)
 
 
 def _fixture_krw_panel() -> pd.DataFrame:

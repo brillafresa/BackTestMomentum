@@ -1,6 +1,19 @@
 """
-Harness: new entry only if candidate ranks in top-20 FMS among
-(current ACCUMULATING + same-day admits + candidate).
+Harness: new-entry Top20 + Tradeable gate (Momentum v5.1.0).
+
+Purpose
+-------
+Lock ``StrategyEngine._append_new_entries``:
+
+- Candidate must rank ≤20 by pure FMS among (ACCUM ∪ same-day admits ∪ cand)
+- ``Tradeable == False`` blocks admits even with top FMS
+- Missing ``Tradeable`` column → treated as tradeable (OHLC-less / unevaluated)
+
+How to run
+----------
+From repo root (no network / no DataFetcher)::
+
+    python -m pytest tests/test_new_entry_top20.py -q
 """
 
 from __future__ import annotations
@@ -134,3 +147,21 @@ def test_liquidating_can_restart_if_combined_top20():
     engine = StrategyEngine(max_positions=100)
     engine.get_orders(day, positions, fms, data_map, cash_balance=1e12)
     assert positions["LIQ"].status == PositionStatus.ACCUMULATING
+
+
+def test_non_tradeable_blocked_even_with_top_fms():
+    """Momentum v5.1.0: Tradeable=False blocks new admits regardless of FMS."""
+    from src.logic.entry_gate import EntryGateConfig, GATE_NONE
+
+    scores = {"STAR": 100.0, "PEER": 50.0}
+    fms = _fms(scores)
+    fms["Tradeable"] = pd.Series({"STAR": False, "PEER": True})
+    data_map = {t: _ohlcv() for t in scores}
+    day = next(iter(data_map.values())).index[-1]
+    engine = StrategyEngine(
+        max_positions=100, entry_gate=EntryGateConfig(gate_id=GATE_NONE)
+    )
+    orders = engine.get_orders(day, {}, fms, data_map, cash_balance=1e12)
+    buy_tickers = {o.ticker for o in orders if o.signal_type == SignalType.BUY}
+    assert "STAR" not in buy_tickers
+    assert "PEER" in buy_tickers

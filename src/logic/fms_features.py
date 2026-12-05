@@ -800,23 +800,26 @@ def score_production_fms_features(
     apply_cash_gate: bool = True,
     params: Optional[Mapping[str, float]] = None,
 ) -> pd.Series:
-    """Score production FMS (v5.0.0 alive_pullback).
+    """Score production FMS (v5 alive_pullback).
 
     Absolute nonlinear score over SEG_* / residual features. ``reference_features``
     and ``apply_cash_gate`` are accepted for API compatibility but unused — the
     absolute-return floor and stale/jump penalties replace the old relative-Z
-    cash gate. Tradeability disqualification still forces ``FMS = -999``.
+    cash gate.
+
+    ``disqualified_symbols`` is retained for call-site compatibility but is a
+    **no-op** since Momentum v5.1.0. Tradeability is ``Tradeable`` /
+    ``Filter_Status`` on the snapshot DataFrame, not an FMS overwrite.
+    Legacy sparse scoring still applies -999 for archive harnesses.
 
     ``params`` defaults to ``PRODUCTION_ALIVE_PULLBACK_PARAMS``. Lab calibration
     may inject candidates; do not overwrite PRODUCTION in place during search.
     """
-    del reference_features, apply_cash_gate  # API compat; absolute scorer
+    del reference_features, apply_cash_gate, disqualified_symbols  # API compat
     use_params: Mapping[str, float] = (
         PRODUCTION_ALIVE_PULLBACK_PARAMS if params is None else params
     )
     score = score_alive_pullback_from_params(features, use_params)
-    if disqualified_symbols:
-        score.loc[score.index.intersection(disqualified_symbols)] = -999.0
     return score.rename("FMS")
 
 

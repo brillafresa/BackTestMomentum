@@ -9,11 +9,11 @@ All business logic must be verifiable **without** live market data or external A
 
 | Layer | Examples | Isolation requirement |
 |-------|----------|------------------------|
-| Logic | `src/logic/strategy.py`, `src/logic/analysis.py`, `src/logic/universe.py`, `src/logic/entry_gate.py` | Pure inputs: Mock OHLCV / FMS frames / positions. No `DataFetcher`. |
+| Logic | `src/logic/strategy.py`, `src/logic/analysis.py`, `src/logic/tradeable.py`, `src/logic/universe.py`, `src/logic/entry_gate.py` | Pure inputs: Mock OHLCV / FMS(+Tradeable) frames / positions. No `DataFetcher`. |
 | Engine | `src/engine/backtester.py`, `src/engine/monte_carlo.py` | Inject Mock `StorageManager` (or in-memory store) + Mock FX. No yfinance. |
 | Data I/O | `src/data/fetcher.py`, live `load_fx_for_fms()`, remote universe builds | **Out of harness scope.** Integration only after logic/engine pass harness. |
 
-**Hard rule:** A change to strategy (incl. ACCUM budget tiers, **hard/trailing stops**, **slot/liquidity force-liquidate**, **value-based fills**), FMS (incl. **panel harmonize / coverage policy**), universe filtering, entry gate, sim calendar bounds (`MIN_BACKTEST_START`), or the day-by-day backtester loop is incomplete until a harness run proves the behavior with isolated Mock data.
+**Hard rule:** A change to strategy (incl. ACCUM budget tiers, **Tradeable gates**, **hard/trailing stops**, **slot/liquidity force-liquidate**, **value-based fills**), FMS (incl. **pure score + Tradeable/Filter_Status**, **panel harmonize / coverage policy**), universe filtering, entry gate, sim calendar bounds (`MIN_BACKTEST_START`), or the day-by-day backtester loop is incomplete until a harness run proves the behavior with isolated Mock data.
 
 ## 2. Harness-Before-Code
 
@@ -70,7 +70,7 @@ python -m pytest tests/test_fms_panel_coverage.py -q
 # Targeted: liquidity Group 2 (FMS bottom-half × Day-T mark KRW)
 python -m pytest tests/test_force_liquidate_group2.py -q
 
-# Targeted: tradeability −999 (Momentum v5.0.15 MED3 downside)
+# Targeted: Tradeable / Filter_Status (Momentum v5.1.0; MED3 downside rules)
 python -m pytest tests/test_tradeability_med3.py -q
 
 # Targeted: hard −12% / trailing 3d Close median HWM

@@ -47,7 +47,9 @@ def eval_formula_on_cache(cache_path: Path, formula_id: str) -> Dict:
         panel["FMS"] = scores.reindex(panel.index)
         if "FMS_BASE" in panel.columns:
             dq = panel["FMS_BASE"] <= -900
-            panel.loc[dq, "FMS"] = -999.0
+            if "Tradeable" not in panel.columns:
+                panel["Tradeable"] = True
+            panel.loc[dq, "Tradeable"] = False
         day_rows.append(summarize_day(panel))
     return aggregate_metrics(day_rows)
 

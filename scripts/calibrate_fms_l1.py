@@ -92,10 +92,12 @@ def eval_params_on_cache(
         scores = score_feature_cache(feats, params)
         panel = feats.copy()
         panel["FMS"] = scores.reindex(panel.index)
-        # restore DQ
+        # restore DQ as Tradeable=False (Momentum v5.1.0; keep pure FMS)
         if "FMS_BASE" in panel.columns:
             dq = panel["FMS_BASE"] <= -900
-            panel.loc[dq, "FMS"] = -999.0
+            if "Tradeable" not in panel.columns:
+                panel["Tradeable"] = True
+            panel.loc[dq, "Tradeable"] = False
         day_rows.append(summarize_day(panel))
     return aggregate_metrics(day_rows)
 

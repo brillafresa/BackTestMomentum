@@ -8,10 +8,16 @@ import numpy as np
 import pandas as pd
 
 
+def _finite_score_mask(score: pd.Series) -> pd.Series:
+    """Keep finite FMS rows (drops legacy archive -999 if present)."""
+    a = pd.to_numeric(score, errors="coerce")
+    return a.notna() & np.isfinite(a) & (a > -900)
+
+
 def spearman_ic(score: pd.Series, label: pd.Series) -> Optional[float]:
     a = score.astype(float)
     b = label.astype(float)
-    mask = a.notna() & b.notna() & (a > -900)  # drop -999 DQ
+    mask = _finite_score_mask(a) & b.notna()
     if mask.sum() < 5:
         return None
     return float(a[mask].corr(b[mask], method="spearman"))
@@ -22,7 +28,7 @@ def top_k_excess(
 ) -> Optional[float]:
     a = score.astype(float)
     b = label.astype(float)
-    mask = a.notna() & b.notna() & (a > -900)
+    mask = _finite_score_mask(a) & b.notna()
     if mask.sum() < k + 5:
         return None
     sub_s = a[mask].sort_values(ascending=False)
@@ -38,7 +44,7 @@ def top_k_hit_rate(
 ) -> Optional[float]:
     a = score.astype(float)
     h = hit.astype(float)
-    mask = a.notna() & h.notna() & (a > -900)
+    mask = _finite_score_mask(a) & h.notna()
     if mask.sum() < k:
         return None
     top = a[mask].sort_values(ascending=False).head(k).index
@@ -46,20 +52,24 @@ def top_k_hit_rate(
 
 
 def summarize_day(panel: pd.DataFrame) -> Dict[str, Any]:
-    """panel columns: FMS, y_20, y_60, hit_m7_30d."""
+    """panel columns: FMS, optional Tradeable, y_20, y_60, hit_m7_30d."""
     out: Dict[str, Any] = {"n": int(len(panel))}
     if "FMS" not in panel.columns:
         return out
+    score = panel["FMS"]
+    if "Tradeable" in panel.columns:
+        from src.logic.tradeable import coerce_tradeable
+
+        tradable = panel["Tradeable"].map(coerce_tradeable)
+        score = score.where(tradable)
     if "y_20" in panel.columns:
-        out["rank_ic_20"] = spearman_ic(panel["FMS"], panel["y_20"])
-        out["top20_excess_20"] = top_k_excess(panel["FMS"], panel["y_20"], 20)
+        out["rank_ic_20"] = spearman_ic(score, panel["y_20"])
+        out["top20_excess_20"] = top_k_excess(score, panel["y_20"], 20)
     if "y_60" in panel.columns:
-        out["rank_ic_60"] = spearman_ic(panel["FMS"], panel["y_60"])
-        out["top20_excess_60"] = top_k_excess(panel["FMS"], panel["y_60"], 20)
+        out["rank_ic_60"] = spearman_ic(score, panel["y_60"])
+        out["top20_excess_60"] = top_k_excess(score, panel["y_60"], 20)
     if "hit_m7_30d" in panel.columns:
-        out["top20_hit_m7_30d"] = top_k_hit_rate(
-            panel["FMS"], panel["hit_m7_30d"], 20
-        )
+        out["top20_hit_m7_30d"] = top_k_hit_rate(score, panel["hit_m7_30d"], 20)
     return out
 
 

@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.14.0] - 2026-12-05
+
+### Changed
+- **FMS / Tradeable (Momentum v5.1.0 parity)**: Production no longer overwrites FMS with `-999`. Snapshot columns are pure `FMS` (float) + `Tradeable` (bool) + `Filter_Status` (str). `score_production_fms_features(..., disqualified_symbols=...)` is an API-compat **no-op**. Legacy sparse scoring still applies `-999` for archive harnesses.
+- **Strategy consumers**: new admits require `Tradeable == True`; daily ACCUM budget is 0 when non-tradeable; Group 1 midpoint exception uses `Tradeable == False` (was `FMS <= -999`).
+- **Fingerprint**: `TRADEABILITY_VERSION` → `tr_v4_tradeable_tr30_med3_dd07x4` (thresholds unchanged; schema split).
+- **Lab calibrate L1–L3**: DQ restore stamps `Tradeable=False` instead of `FMS=-999`.
+
+### Added
+- `src/logic/tradeable.py` — `coerce_tradeable` (NaN fail-closed) + `is_tradeable_in_frame` (missing column → True / OHLC-less).
+
+### Verification (harness)
+- Tradeable schema / MED3 rules / coerce fail-closed: `tests/test_tradeability_med3.py`
+- Production DQ no-op + legacy sparse -999 archive: `tests/test_fms_alive_pullback.py`
+- Budget 0 when non-tradeable: `tests/test_accum_budget_tiers.py`, `tests/test_audit_parity_fixes.py`
+- New-entry Tradeable gate + Group1 exception: `tests/test_new_entry_top20.py`, `tests/test_audit_parity_fixes.py`
+- Full isolation: `python -m pytest tests/ -q` then `python scripts/run_harness_smoke.py`
+
 ## [v1.13.16] - 2026-11-17
 
 ### Fixed

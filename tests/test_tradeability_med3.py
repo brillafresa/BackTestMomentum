@@ -1,15 +1,18 @@
 """
-Harness: tradeability disqualification (Momentum v5.0.15 MED3 parity).
+Harness: tradeability (Momentum v5.0.15 MED3 rules + v5.1.0 Tradeable schema).
 
 Purpose
 -------
-Lock ``FMSCalculator.calculate_tradeability_filters`` to Momentum
-``core.tradeability`` rules (offline, no DataFetcher):
+Lock ``FMSCalculator.calculate_tradeability_filters`` /
+``evaluate_tradeability`` to Momentum ``core.tradeability`` rules
+(offline, no DataFetcher):
 
 - Fatal volatility: any day in last 63 with True Range / prev_close > 30%
 - Repeated downside: >= 4 days in last 20 with
   (low / MED3(close)_t - 1) < -7%  (3-day close median; no shift)
 - Open-print glitch: high==low==0 with valid prior bar → substitute prior H/L
+- Snapshot schema (v5.1.0): pure ``FMS`` + ``Tradeable`` + ``Filter_Status``
+  (no FMS=-999 overwrite)
 
 How to run
 ----------
@@ -50,6 +53,7 @@ def _quiet_ohlc(n: int = 80, start: float = 100.0) -> pd.DataFrame:
 
 def test_tradeability_version_is_med3() -> None:
     assert "med3" in TRADEABILITY_VERSION
+    assert "tradeable" in TRADEABILITY_VERSION
 
 
 def test_rolling_close_median_matches_pandas() -> None:
@@ -174,11 +178,27 @@ def test_zero_high_low_replaced_by_prior_does_not_false_dq() -> None:
     assert FMSCalculator.calculate_tradeability_filters(frame) is False
 
 
-def test_disqualified_name_gets_fms_minus_999() -> None:
+def test_disqualified_name_gets_tradeable_false_pure_fms() -> None:
     frame = _quiet_ohlc(n=80)
     med3 = rolling_close_median(frame["Close"], window=3)
     for offset in (-2, -4, -6, -8):
         frame.iloc[offset, frame.columns.get_loc("Low")] = float(med3.iloc[offset]) * 0.90
     out = FMSCalculator.calculate_fms({"DQ": frame})
     assert not out.empty
-    assert float(out.loc["DQ", "FMS"]) == pytest.approx(-999.0)
+    assert "Tradeable" in out.columns
+    assert "Filter_Status" in out.columns
+    assert bool(out.loc["DQ", "Tradeable"]) is False
+    fms_val = float(out.loc["DQ", "FMS"])
+    assert np.isfinite(fms_val)
+    assert fms_val != pytest.approx(-999.0)
+    assert "MED3" in str(out.loc["DQ", "Filter_Status"])
+
+
+def test_coerce_tradeable_nan_fail_closed() -> None:
+    from src.logic.tradeable import coerce_tradeable
+
+    assert coerce_tradeable(True) is True
+    assert coerce_tradeable(False) is False
+    assert coerce_tradeable(float("nan")) is False
+    assert coerce_tradeable(None) is False
+    assert coerce_tradeable("yes") is True

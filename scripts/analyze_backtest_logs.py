@@ -876,7 +876,14 @@ def fms_proxy_on_sample(
             continue
         if fms_df is None or fms_df.empty or "FMS" not in fms_df.columns:
             continue
-        scored = fms_df["FMS"].replace(-999, np.nan).dropna().sort_values(ascending=False)
+        scored = fms_df["FMS"].astype(float)
+        if "Tradeable" in fms_df.columns:
+            from src.logic.tradeable import coerce_tradeable
+
+            scored = scored.where(fms_df["Tradeable"].map(coerce_tradeable))
+        else:
+            scored = scored.replace(-999, np.nan)
+        scored = scored.dropna().sort_values(ascending=False)
         if len(scored) < 10:
             continue
         q = max(3, len(scored) // 5)
