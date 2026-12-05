@@ -1,7 +1,16 @@
 """
 Harness: STRATEGY_DESCRIPTION.md §§3–5 trading-rule parity (doc is SSOT).
 
-Covers mismatches found in audit — expect these to fail until production fixes land.
+Purpose
+-------
+Lock liquidation slices, Rescue (FMS ≥ 1.5 → stop sells; then §3.B budgets),
+trailing activation, and related doc/code edges with Mock OHLCV/FMS only.
+
+How to run
+----------
+From repo root (no network / no DataFetcher)::
+
+    python -m pytest tests/test_strategy_doc_parity.py -q
 """
 
 from __future__ import annotations
@@ -121,16 +130,18 @@ def test_liquidation_size_mode_frozen_at_start_not_current_mark():
 
 
 def test_newly_force_liquidated_not_rescued_same_day():
-    """Priority-3 force-liquidate must not be undone by same-day top-50 rescue."""
-    engine = StrategyEngine(max_positions=2)
-    # Two flat names fill the book; STRONG wants in with cash=0 → force one out.
-    # Both HELD* stay above EMA50 so rescue would otherwise flip them back.
+    """Priority-3 force-liquidate must not be undone by same-day FMS>=1.5 rescue."""
+    from src.logic.entry_gate import EntryGateConfig, GATE_NONE
+
+    engine = StrategyEngine(
+        max_positions=2, entry_gate=EntryGateConfig(gate_id=GATE_NONE)
+    )
     a = _flat(60, 100.0)
     b = _flat(60, 100.0)
     strong = _flat(60, 100.0)
     day = a.index[-1]
     positions = {"A": _accum("A", avg=50.0), "B": _accum("B", avg=50.0)}
-    fms = pd.DataFrame({"FMS": [10.0, 2.0, 1.0]}, index=["STRONG", "A", "B"])
+    fms = pd.DataFrame({"FMS": [10.0, 8.0, 5.0]}, index=["STRONG", "A", "B"])
     data_map = {"A": a, "B": b, "STRONG": strong}
     engine.get_orders(day, positions, fms, data_map, cash_balance=0.0)
     forced = [
@@ -141,17 +152,20 @@ def test_newly_force_liquidated_not_rescued_same_day():
     assert forced, "Expected a force-liquidate to free a slot"
     for t in forced:
         assert positions[t].status == PositionStatus.LIQUIDATING
-        assert positions[t].newly_liquidating is True or True  # may be cleared only in BT
+        assert positions[t].newly_liquidating is True
 
 
-def test_rescue_requires_finite_ema50():
-    """Rescue path still needs finite EMA50; keep name out of combined-rank top-20 admits."""
-    engine = StrategyEngine(max_positions=5)
-    # Short history → EMA50 nan; must NOT rescue via top50∩EMA50
-    df = _ohlcv([100.0] * 10)
-    day = df.index[-1]
+def test_liquidating_below_exit_stays_liquidating():
+    """FMS < 1.5 keeps LIQUIDATING (rescue threshold not met)."""
+    from src.logic.entry_gate import EntryGateConfig, GATE_NONE
+
+    engine = StrategyEngine(
+        max_positions=5, entry_gate=EntryGateConfig(gate_id=GATE_NONE)
+    )
+    flat = _flat(60, 100.0)
+    day = flat.index[-1]
     pos = Position(
-        "SHORT.KS",
+        "WEAK.KS",
         shares=5,
         avg_price=50.0,
         total_invested=250.0,
@@ -160,20 +174,48 @@ def test_rescue_requires_finite_ema50():
         liquidation_start_shares=5,
         liquidation_start_total_val=500.0,
     )
-    # Higher-FMS fillers fill combined top-20 admits first
-    scores = {f"F{i:02d}": float(100 - i) for i in range(1, 25)}
-    scores["SHORT.KS"] = 0.1
-    fms = pd.DataFrame({"FMS": scores}).sort_values("FMS", ascending=False)
-    data_map = {t: _ohlcv([100.0] * 60) for t in scores}
-    data_map["SHORT.KS"] = df
-    engine.get_orders(day, {"SHORT.KS": pos}, fms, data_map, cash_balance=1e9)
+    fms = pd.DataFrame({"FMS": [1.0]}, index=["WEAK.KS"])
+    engine.get_orders(day, {"WEAK.KS": pos}, fms, {"WEAK.KS": flat}, cash_balance=1e9)
     assert pos.status == PositionStatus.LIQUIDATING
 
 
-def test_rescue_runs_even_when_accumulating_slots_full():
-    """Doc: rescue is immediate when top50 + close>=EMA50 — not gated on free slots."""
-    engine = StrategyEngine(max_positions=2)
-    # One ACCUMULATING; LIQUIDATING name is top FMS and above EMA50.
+def test_liquidating_hold_band_rescued_without_buy():
+    """1.5 ≤ FMS < 4.5 → ACCUM (stop sells) but tv=0 so no BUY."""
+    from src.logic.entry_gate import EntryGateConfig, GATE_NONE
+
+    engine = StrategyEngine(
+        max_positions=5, entry_gate=EntryGateConfig(gate_id=GATE_NONE)
+    )
+    flat = _flat(60, 100.0)
+    day = flat.index[-1]
+    pos = Position(
+        "HOLD.KS",
+        shares=5,
+        avg_price=50.0,
+        total_invested=250.0,
+        highest_3d_median=50.0,
+        status=PositionStatus.LIQUIDATING,
+        liquidation_start_shares=5,
+        liquidation_start_total_val=500.0,
+    )
+    fms = pd.DataFrame({"FMS": [3.0]}, index=["HOLD.KS"])  # hold band
+    orders = engine.get_orders(
+        day, {"HOLD.KS": pos}, fms, {"HOLD.KS": flat}, cash_balance=1e9
+    )
+    assert pos.status == PositionStatus.ACCUMULATING
+    buys = [o for o in orders if o.signal_type == SignalType.BUY]
+    sells = [o for o in orders if o.signal_type == SignalType.SELL]
+    assert not buys
+    assert not sells
+
+
+def test_rescue_not_gated_on_free_accum_slot():
+    """FMS >= 1.5 rescue runs even when ACCUM slots are full (excess → Priority-3)."""
+    from src.logic.entry_gate import EntryGateConfig, GATE_NONE
+
+    engine = StrategyEngine(
+        max_positions=1, entry_gate=EntryGateConfig(gate_id=GATE_NONE)
+    )
     flat = _flat(60, 100.0)
     day = flat.index[-1]
     positions = {
@@ -189,10 +231,41 @@ def test_rescue_runs_even_when_accumulating_slots_full():
             liquidation_start_total_val=500.0,
         ),
     }
-    fms = pd.DataFrame({"FMS": [10.0, 1.0]}, index=["RESCUE", "SLOT"])
+    # RESCUE stronger than SLOT so over-capacity force-liq hits SLOT, not RESCUE.
+    fms = pd.DataFrame({"FMS": [8.0, 3.0]}, index=["RESCUE", "SLOT"])
     data_map = {"SLOT": flat, "RESCUE": flat.copy()}
     engine.get_orders(day, positions, fms, data_map, cash_balance=1e9)
     assert positions["RESCUE"].status == PositionStatus.ACCUMULATING
+
+
+def test_rescue_then_accum_budget_when_fms_ge_45():
+    """After FMS>=1.5 rescue, FMS>=4.5 follows §3.B buy budget."""
+    from src.logic.entry_gate import EntryGateConfig, GATE_NONE
+
+    engine = StrategyEngine(
+        max_positions=5, entry_gate=EntryGateConfig(gate_id=GATE_NONE)
+    )
+    flat = _flat(60, 100.0)
+    day = flat.index[-1]
+    positions = {
+        "RESCUE": Position(
+            "RESCUE",
+            shares=5,
+            avg_price=50.0,
+            total_invested=250.0,
+            highest_3d_median=50.0,
+            status=PositionStatus.LIQUIDATING,
+            liquidation_start_shares=5,
+            liquidation_start_total_val=500.0,
+        ),
+    }
+    fms = pd.DataFrame({"FMS": [8.0]}, index=["RESCUE"])
+    orders = engine.get_orders(
+        day, positions, fms, {"RESCUE": flat}, cash_balance=1e9
+    )
+    assert positions["RESCUE"].status == PositionStatus.ACCUMULATING
+    buys = [o for o in orders if o.signal_type == SignalType.BUY and o.ticker == "RESCUE"]
+    assert buys and buys[0].target_value == 300_000.0
 
 
 # --- Trailing: prior-day 3d median activation ---

@@ -105,7 +105,7 @@ def test_trailing_half_blocks_same_day_rebuy():
 
 def test_small_liquidation_increments_days_passed():
     # Price ~100 → 5 shares = 500 KRW value if FX=1; use KR ticker.
-    # Keep close below EMA50 so top-50 rescue cannot flip back to ACCUMULATING.
+    # FMS < 1.5 so rescue gate cannot flip back to ACCUMULATING.
     closes = [100.0] * 59 + [50.0]
     df = _ohlcv(closes)
     day = df.index[-1]
@@ -122,6 +122,7 @@ def test_small_liquidation_increments_days_passed():
         newly_liquidating=False,
     )
     fms = pd.DataFrame({"FMS": [-1.0]}, index=["005930.KS"])
+
     StrategyEngine().get_orders(
         day,
         {"005930.KS": pos},
@@ -178,7 +179,7 @@ def test_force_liquidate_reduces_buy_capital_needed():
         "WEAKB"
     ].status == PositionStatus.LIQUIDATING
     buys = [o for o in orders if o.signal_type == SignalType.BUY and o.ticker == "STRONG"]
-    assert buys, "Freed slot must allow same-day top-50 entry (STRONG)"
+    assert buys, "Freed slot must allow same-day §3.B new-entry (STRONG)"
 
 
 def test_hard_stop_proceeds_count_toward_liquidity():

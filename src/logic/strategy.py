@@ -83,6 +83,16 @@ class StrategyEngine:
             return np.nan
         return prices.ewm(span=span, adjust=False).mean().iloc[-1]
 
+    def _finite_fms(self, ticker: str, universe_fms: pd.DataFrame) -> Optional[float]:
+        if universe_fms is None or universe_fms.empty:
+            return None
+        if "FMS" not in universe_fms.columns or ticker not in universe_fms.index:
+            return None
+        fms_val = float(universe_fms.loc[ticker, "FMS"])
+        if fms_val != fms_val:  # NaN
+            return None
+        return fms_val
+
     def meets_trend_exit_gate(
         self, ticker: str, universe_fms: pd.DataFrame
     ) -> bool:
@@ -90,14 +100,47 @@ class StrategyEngine:
         Priority-2 trend exit: finite pure FMS < FMS_CUT_EXIT (1.5).
         Matches Momentum UI ``편출`` (Tradeable ignored).
         """
-        if universe_fms is None or universe_fms.empty:
-            return False
-        if "FMS" not in universe_fms.columns or ticker not in universe_fms.index:
-            return False
-        fms_val = float(universe_fms.loc[ticker, "FMS"])
-        if fms_val != fms_val:  # NaN
+        fms_val = self._finite_fms(ticker, universe_fms)
+        if fms_val is None:
             return False
         return fms_val < self.FMS_CUT_EXIT
+
+    def meets_rescue_gate(
+        self, ticker: str, universe_fms: pd.DataFrame
+    ) -> bool:
+        """Rescue: finite pure FMS >= FMS_CUT_EXIT (1.5). Inverse of trend exit."""
+        fms_val = self._finite_fms(ticker, universe_fms)
+        if fms_val is None:
+            return False
+        return fms_val >= self.FMS_CUT_EXIT
+
+    def _rescue_liquidating_above_exit(
+        self,
+        positions: Dict[str, Position],
+        universe_fms: pd.DataFrame,
+        blocked_from_buy: set,
+        positions_to_close_intraday: List[str],
+    ) -> None:
+        """
+        Stop installment liquidation when FMS recovers to >= 1.5.
+        Same-day newly_liquidating names are excluded. Not slot-gated;
+        subsequent §3.B budgets decide whether buys resume (hold band → 0).
+        """
+        closed = set(positions_to_close_intraday)
+        for ticker, p in positions.items():
+            if p.status != PositionStatus.LIQUIDATING:
+                continue
+            if p.newly_liquidating:
+                continue
+            if ticker in blocked_from_buy or ticker in closed:
+                continue
+            if not self.meets_rescue_gate(ticker, universe_fms):
+                continue
+            p.status = PositionStatus.ACCUMULATING
+            p.liquidation_days_passed = 0
+            p.newly_liquidating = False
+            p.liquidation_start_shares = 0
+            p.liquidation_start_total_val = 0.0
 
     def prior_day_3d_median(
         self,
@@ -239,68 +282,11 @@ class StrategyEngine:
             ticker, shares * local_price, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
         )
 
-    def _rescue_liquidating_in_top50(
-        self,
-        universe_fms: pd.DataFrame,
-        positions: Dict[str, Position],
-        potential_buys: List[str],
-        buy_capital_needed: float,
-        blocked_from_buy: set,
-        positions_to_close_intraday: List[str],
-        data_map: Dict[str, pd.DataFrame],
-        date: pd.Timestamp,
-        fx_usdkrw: Optional[pd.Series],
-        fx_jpykrw: Optional[pd.Series],
-        fx_hkdkrw: Optional[pd.Series],
-    ) -> float:
-        """
-        Doc Rescue: LIQUIDATING ∩ FMS top-50 ∩ close >= EMA50 → ACCUMULATING.
-        Not gated on free slots. Skip same-day newly_liquidating names.
-        """
-        if len(universe_fms) == 0:
-            return buy_capital_needed
-        top_50 = set(universe_fms.head(50).index.tolist())
-        for ticker, p in list(positions.items()):
-            if p.status != PositionStatus.LIQUIDATING:
-                continue
-            if p.newly_liquidating:
-                continue
-            if ticker in positions_to_close_intraday or ticker in blocked_from_buy:
-                continue
-            if ticker not in top_50:
-                continue
-            df = data_map.get(ticker)
-            if df is None or df.empty:
-                continue
-            curr_close = float(df["Close"].iloc[-1])
-            ema50 = self.calculate_ema(df["Close"], 50)
-            if np.isnan(ema50) or curr_close < float(ema50):
-                continue
-            p.status = PositionStatus.ACCUMULATING
-            p.liquidation_days_passed = 0
-            p.newly_liquidating = False
-            p.liquidation_start_shares = 0
-            p.liquidation_start_total_val = 0.0
-            if ticker not in potential_buys:
-                accum_now = {
-                    t
-                    for t, pos in positions.items()
-                    if pos.status == PositionStatus.ACCUMULATING
-                }
-                tv = self._get_target_value(ticker, universe_fms, accum_now)
-                if self._within_buy_price_cap(
-                    ticker, df, tv, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
-                ):
-                    potential_buys.append(ticker)
-                    buy_capital_needed += tv
-        return buy_capital_needed
-
     def _append_new_entries(
         self,
         universe_fms: pd.DataFrame,
         positions: Dict[str, Position],
         new_buys: List[str],
-        potential_buys: List[str],
         buy_capital_needed: float,
         remaining_spots: int,
         blocked_from_buy: set,
@@ -312,10 +298,12 @@ class StrategyEngine:
         fx_hkdkrw: Optional[pd.Series],
     ) -> float:
         """
-        Admit non-ACCUMULATING names (unheld or LIQUIDATING) in FMS order when
-        the candidate would rank within NEW_ENTRY_RANK_LIMIT among
-        (current ACCUMULATING + same-day admits + candidate). Limited by
-        remaining_spots. Same-day newly_liquidating names are skipped.
+        Admit unheld names in FMS order when the candidate ranks within
+        NEW_ENTRY_RANK_LIMIT among (current ACCUMULATING + same-day admits +
+        candidate), is Tradeable, passes the entry gate, has positive buy
+        budget (FMS >= FMS_CUT_200K), and passes the +90k price cap.
+        Limited by remaining_spots. LIQUIDATING resume is handled separately
+        by ``_rescue_liquidating_above_exit`` (FMS >= 1.5).
         """
         if remaining_spots <= 0 or len(universe_fms) == 0:
             return buy_capital_needed
@@ -340,12 +328,8 @@ class StrategyEngine:
                 continue
             if cand in accum_set or cand in new_buys:
                 continue
-
-            p = positions.get(cand)
-            if p is not None and p.status == PositionStatus.LIQUIDATING:
-                if p.newly_liquidating:
-                    continue
-            elif p is not None:
+            # Held names (ACCUM or LIQUIDATING) are not new-entry admits.
+            if cand in positions:
                 continue
 
             if cand not in fms_col.index:
@@ -386,32 +370,18 @@ class StrategyEngine:
                     continue
 
             tv = self._get_target_value(cand, universe_fms, accum_set)
+            if tv <= 0:
+                continue
             df = data_map.get(cand)
             if df is not None and not self._within_buy_price_cap(
                 cand, df, tv, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
             ):
                 continue
 
-            if p is not None and p.status == PositionStatus.LIQUIDATING:
-                # Restart to ACCUM even when tv=0 (hold/monitor, no buy).
-                p.status = PositionStatus.ACCUMULATING
-                p.liquidation_days_passed = 0
-                p.newly_liquidating = False
-                p.liquidation_start_shares = 0
-                p.liquidation_start_total_val = 0.0
-                if tv > 0 and cand not in potential_buys:
-                    potential_buys.append(cand)
-                    buy_capital_needed += tv
-                accum_set.add(cand)
-                remaining_spots -= 1
-            else:
-                # Unheld: only open a slot when there is a positive buy budget.
-                if tv <= 0:
-                    continue
-                new_buys.append(cand)
-                buy_capital_needed += tv
-                accum_set.add(cand)
-                remaining_spots -= 1
+            new_buys.append(cand)
+            buy_capital_needed += tv
+            accum_set.add(cand)
+            remaining_spots -= 1
         return buy_capital_needed
 
     def get_orders(self, 
@@ -500,6 +470,14 @@ class StrategyEngine:
                         if prior_3d_median > p.highest_3d_median:
                             p.highest_3d_median = prior_3d_median
         
+        # Rescue before ACCUM budgets so recovered names follow §3.B cuts today.
+        self._rescue_liquidating_above_exit(
+            positions,
+            universe_fms,
+            blocked_from_buy,
+            positions_to_close_intraday,
+        )
+
         buy_capital_needed = 0.0
         potential_buys = []
         
@@ -537,22 +515,7 @@ class StrategyEngine:
                         buy_capital_needed += tv
                         potential_buys.append(ticker)
 
-        # Rescue before new entries (doc: immediate restore, not slot-gated)
-        buy_capital_needed = self._rescue_liquidating_in_top50(
-            universe_fms,
-            positions,
-            potential_buys,
-            buy_capital_needed,
-            blocked_from_buy,
-            positions_to_close_intraday,
-            data_map,
-            date,
-            fx_usdkrw,
-            fx_jpykrw,
-            fx_hkdkrw,
-        )
-
-        # 4. Entry Signals (New Buys under Max positions cap)
+        # 4. Entry Signals (unheld new admits under Max positions)
         new_buys: List[str] = []
         accumulating_count = self._accumulating_slot_count(
             positions, new_buys, positions_to_close_intraday
@@ -563,7 +526,6 @@ class StrategyEngine:
             universe_fms,
             positions,
             new_buys,
-            potential_buys,
             buy_capital_needed,
             remaining_spots,
             blocked_from_buy,
@@ -774,7 +736,6 @@ class StrategyEngine:
                 universe_fms,
                 positions,
                 new_buys,
-                potential_buys,
                 buy_capital_needed,
                 remaining_spots,
                 blocked_from_buy,

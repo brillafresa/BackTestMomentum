@@ -3,11 +3,13 @@ Harness: new-entry Top20 + Tradeable gate + absolute FMS buy budget.
 
 Purpose
 -------
-Lock ``StrategyEngine._append_new_entries``:
+Lock ``StrategyEngine._append_new_entries`` (unheld admits only):
 
 - Candidate must rank ≤20 by pure FMS among (ACCUM ∪ same-day admits ∪ cand)
 - ``Tradeable == False`` blocks admits even with top FMS
 - Unheld admits require tv>0 → FMS >= 4.5 (absolute cut) after Tradeable
+- LIQUIDATING resume is **not** via this path (see Rescue FMS ≥ 1.5 in
+  ``test_strategy_doc_parity.py`` / ``_rescue_liquidating_above_exit``)
 
 How to run
 ----------
@@ -139,8 +141,9 @@ def test_strong_candidate_enters_even_with_fullish_strong_book():
     assert "STAR" in buy_tickers
 
 
-def test_liquidating_can_restart_if_combined_top20():
-    scores = {"LIQ": 8.0, "NEW": 5.0, "WEAK": 1.0}
+def test_liquidating_rescued_when_fms_ge_exit():
+    """LIQUIDATING resumes ACCUM on FMS >= 1.5 (not via new-entry Top20 admit)."""
+    scores = {"LIQ": 3.0, "NEW": 5.0, "WEAK": 1.0}  # hold-band rescue
     fms = _fms(scores)
     data_map = {t: _ohlcv(close=50.0) for t in scores}
     day = next(iter(data_map.values())).index[-1]
@@ -159,8 +162,11 @@ def test_liquidating_can_restart_if_combined_top20():
     engine = StrategyEngine(
         max_positions=100, entry_gate=EntryGateConfig(gate_id=GATE_NONE)
     )
-    engine.get_orders(day, positions, fms, data_map, cash_balance=1e12)
+    orders = engine.get_orders(day, positions, fms, data_map, cash_balance=1e12)
     assert positions["LIQ"].status == PositionStatus.ACCUMULATING
+    assert not any(
+        o.signal_type == SignalType.BUY and o.ticker == "LIQ" for o in orders
+    )
 
 
 def test_non_tradeable_blocked_even_with_top_fms():

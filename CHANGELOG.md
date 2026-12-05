@@ -4,6 +4,29 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.15.2] - 2026-12-05
+
+### Changed
+- **Rescue**: LIQUIDATING (excl. same-day `newly_liquidating`) resumes ACCUM when **FMS ≥ 1.5** (inverse of trend exit). Not slot-/Top20-/vol-gated. After rescue, §3.B absolute cuts apply: hold band → tv=0 (stop sells only); FMS ≥ 4.5 → 200k/300k buys. New-entry admit is **unheld-only**.
+
+### Removed
+- Legacy `_rescue_liquidating_in_top50` (top-50 ∩ EMA50 path).
+- Unused `potential_buys` argument on `_append_new_entries` (admits write `new_buys` only).
+
+### Verification (harness)
+- Rescue / new-entry: `python -m pytest tests/test_strategy_doc_parity.py tests/test_new_entry_top20.py -q`
+- Absolute cuts + trend exit: `python -m pytest tests/test_accum_budget_tiers.py tests/test_trend_exit_gate.py -q`
+- Full isolation: `python -m pytest tests/ -q` then `python scripts/run_harness_smoke.py`
+
+## [v1.15.1] - 2026-12-05
+
+### Changed
+- **Rescue**: Drop dedicated top-50 ∩ close≥EMA50 path. LIQUIDATING (excl. same-day `newly_liquidating`) resumes ACCUM only when selected as a §3.B new-entry admit — combined Top20 + Tradeable + `gate_vol_cap` + **FMS ≥ 4.5** (tv&gt;0) + free ACCUM slot (+90k price cap).
+
+### Verification (harness)
+- `python -m pytest tests/test_strategy_doc_parity.py tests/test_new_entry_top20.py -q`
+- Full isolation: `python -m pytest tests/ -q`
+
 ## [v1.15.0] - 2026-12-05
 
 ### Changed

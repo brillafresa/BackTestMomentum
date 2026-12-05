@@ -1,6 +1,6 @@
 # Production baseline (what is actually applied)
 
-**Last confirmed:** 2026-12-05 (v1.15.0: absolute FMS budget cuts + FMS&lt;1.5 trend exit).
+**Last confirmed:** 2026-12-05 (v1.15.2: Rescue = FMS ≥ 1.5; then §3.B cuts).
 
 This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab sessions under `logs/fms_lab/` are **experiments only** until Gate E promote.
 
@@ -8,7 +8,7 @@ This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab s
 
 | Axis | Value | SSOT |
 |------|--------|------|
-| App version | `v1.15.0` | [`src/metadata.py`](../src/metadata.py) |
+| App version | `v1.15.2` | [`src/metadata.py`](../src/metadata.py) |
 | FMS panel harmonize | native as-of clip; **no coverage% drop** | [`src/logic/fms_indicators.py`](../src/logic/fms_indicators.py) `coverage=None` |
 | Min backtest start | FX floor 2016-11-17 + ~200 bdays ≈ **2017-08-24** | [`src/logic/sim_bounds.py`](../src/logic/sim_bounds.py) `MIN_BACKTEST_START` |
 | FMS formula | `alive_pullback_v5` (pure float; **no −999 overwrite**) | [`src/logic/fms_features.py`](../src/logic/fms_features.py) `PRODUCTION_FORMULA_ID` |
@@ -22,6 +22,7 @@ This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab s
 | Hard stop | Low ≤ avg × **0.88** (−12%); fill `min(Open, stop)` | [`src/logic/strategy.py`](../src/logic/strategy.py) |
 | Trailing stop | Prior-day **3d Close median**; arm ≥ avg×1.07; trigger ≤ HWM×0.93; 50% sell; HWM reset to median | same; fields `highest_3d_median` / `reference_3d_median` |
 | Priority-2 trend exit | **FMS < 1.5** → LIQUIDATING | strategy `meets_trend_exit_gate` / `FMS_CUT_EXIT` |
+| Rescue | LIQUIDATING (excl. `newly_liquidating`) when **FMS ≥ 1.5**; then §3.B cuts (hold→0 buy; ≥4.5→budget) | `_rescue_liquidating_above_exit` / `meets_rescue_gate` |
 
 Strategy narrative (Korean): [`STRATEGY_DESCRIPTION.md`](../STRATEGY_DESCRIPTION.md).  
 FMS lab protocol: [`docs/FMS_CALIBRATION.md`](FMS_CALIBRATION.md).  
@@ -50,5 +51,5 @@ Expected: `alive_pullback_v5` · `cal_fms_20260730_190637` · `gate_vol_cap` · 
 Absolute budget cuts, trend exit, Group 2, stops, zero-budget, audit parity, Tradeable/MED3, panel coverage:
 
 ```text
-python -m pytest tests/test_accum_budget_tiers.py tests/test_trend_exit_gate.py tests/test_force_liquidate_group2.py tests/test_trailing_stop_hwm.py tests/test_zero_budget_buy.py tests/test_audit_parity_fixes.py tests/test_tradeability_med3.py tests/test_fms_panel_coverage.py tests/test_new_entry_top20.py -q
+python -m pytest tests/test_accum_budget_tiers.py tests/test_trend_exit_gate.py tests/test_strategy_doc_parity.py tests/test_force_liquidate_group2.py tests/test_trailing_stop_hwm.py tests/test_zero_budget_buy.py tests/test_audit_parity_fixes.py tests/test_tradeability_med3.py tests/test_fms_panel_coverage.py tests/test_new_entry_top20.py -q
 ```
