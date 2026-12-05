@@ -58,9 +58,12 @@ def _run(fms_val: float) -> Position:
 
 
 def test_trend_exit_when_fms_below_1_5():
+    from src.logic.strategy import LIQ_REASON_TREND_EXIT
+
     pos = _run(1.0)
     assert pos.status == PositionStatus.LIQUIDATING
     assert pos.newly_liquidating is True
+    assert pos.liquidation_reason == LIQ_REASON_TREND_EXIT
 
 
 def test_no_trend_exit_at_exit_cut_boundary():

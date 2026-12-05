@@ -1,3 +1,3 @@
 """Release version (single source). Bump here, then sync README badge, CHANGELOG, and dashboard."""
 
-APP_VERSION = "v1.15.4"
+APP_VERSION = "v1.15.5"

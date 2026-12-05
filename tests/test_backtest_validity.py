@@ -106,6 +106,8 @@ def test_trailing_half_blocks_same_day_rebuy():
 def test_small_liquidation_increments_days_passed():
     # Price ~100 → 5 shares = 500 KRW value if FX=1; use KR ticker.
     # FMS < 1.5 so rescue gate cannot flip back to ACCUMULATING.
+    from src.logic.strategy import LIQ_REASON_TREND_EXIT
+
     closes = [100.0] * 59 + [50.0]
     df = _ohlcv(closes)
     day = df.index[-1]
@@ -120,6 +122,7 @@ def test_small_liquidation_increments_days_passed():
         liquidation_start_total_val=500.0,
         liquidation_days_passed=0,
         newly_liquidating=False,
+        liquidation_reason=LIQ_REASON_TREND_EXIT,
     )
     fms = pd.DataFrame({"FMS": [-1.0]}, index=["005930.KS"])
 

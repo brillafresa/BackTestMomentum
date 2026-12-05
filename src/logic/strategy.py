@@ -13,6 +13,12 @@ class PositionStatus(Enum):
     ACCUMULATING = 1
     LIQUIDATING = 2
 
+
+# Why a position entered LIQUIDATING (Rescue only for Priority-2 trend exit).
+LIQ_REASON_TREND_EXIT = "trend_exit"
+LIQ_REASON_FORCE_LIQUIDITY = "force_liquidity"
+
+
 @dataclass
 class BuyLot:
     date: pd.Timestamp
@@ -36,6 +42,8 @@ class Position:
     liquidation_start_shares: int = 0
     liquidation_days_passed: int = 0
     newly_liquidating: bool = False
+    # ``trend_exit`` (P2) may Rescue on FMS>=1.5; ``force_liquidity`` (P3) never.
+    liquidation_reason: str = ""
 
 class SignalType(Enum):
     BUY = 1
@@ -122,7 +130,8 @@ class StrategyEngine:
         positions_to_close_intraday: List[str],
     ) -> None:
         """
-        FMS >= 1.5 → stop installment liquidation (→ ACCUMULATING).
+        Priority-2 (trend_exit) LIQUIDATING only: FMS >= 1.5 → stop sells
+        (→ ACCUMULATING). Priority-3 force_liquidity never auto-rescues.
         Not Top20 / slot / vol gated. Same-day newly_liquidating excluded.
         Subsequent §3.B absolute cuts decide 0 / 200k / 300k buys.
         """
@@ -131,6 +140,8 @@ class StrategyEngine:
             if p.status != PositionStatus.LIQUIDATING:
                 continue
             if p.newly_liquidating:
+                continue
+            if p.liquidation_reason != LIQ_REASON_TREND_EXIT:
                 continue
             if ticker in blocked_from_buy or ticker in closed:
                 continue
@@ -141,6 +152,7 @@ class StrategyEngine:
             p.newly_liquidating = False
             p.liquidation_start_shares = 0
             p.liquidation_start_total_val = 0.0
+            p.liquidation_reason = ""
 
     def prior_day_3d_median(
         self,
@@ -498,6 +510,7 @@ class StrategyEngine:
                      p.liquidation_start_shares = p.shares
                      p.liquidation_days_passed = 0
                      p.newly_liquidating = True
+                     p.liquidation_reason = LIQ_REASON_TREND_EXIT
                 
                 if p.status == PositionStatus.ACCUMULATING:
                     accum_now = {
@@ -620,6 +633,7 @@ class StrategyEngine:
                     return
                 p.status = PositionStatus.LIQUIDATING
                 p.newly_liquidating = True
+                p.liquidation_reason = LIQ_REASON_FORCE_LIQUIDITY
                 p.liquidation_start_total_val = self._krw_value(
                     tick, p.shares, c["price"], date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
                 )

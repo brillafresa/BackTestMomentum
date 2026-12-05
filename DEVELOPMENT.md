@@ -28,7 +28,7 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 | Hard / trailing stops | −12% hard; prior-day 3d Close median trail HWM | `test_trailing_stop_hwm.py`, `test_strategy_doc_parity.py` |
 | Zero-budget BUY guard | `tv<=0` must not emit/fill 1-share (+90k) buys | `test_zero_budget_buy.py` |
 | Audit parity pack | slots/hard-stop, Group1 all-ACCUM, SELL≥1, −999, rescue pending, trail post-entry | `test_audit_parity_fixes.py` |
-| Rescue FMS≥1.5 stop-sells | LIQUIDATING→ACCUM; then §3.B 0/200k/300k (not Top20-gated) | `test_strategy_doc_parity.py`, `test_new_entry_top20.py` |
+| Rescue P2-only FMS≥1.5 | trend_exit LIQ→ACCUM; P3 force_liquidity never; then §3.B cuts | `test_strategy_doc_parity.py`, `test_trend_exit_gate.py` |
 | Doc parity / FX / holidays | Liquidation slices, T+1, trail activation, pending cancel | `test_strategy_doc_parity.py`, `test_backtest_validity.py` |
 | FMS v5 `alive_pullback` | Frozen params, golden, reference-invariance | `test_fms_alive_pullback.py`, `test_fms_params_inject.py` |
 | FMS lab / L2–L3 formulas | Session budgets, panel smoke, formula finite scores | `test_fms_lab_smoke.py`, `test_fms_l2_formulas.py`, `test_fms_l3_formulas.py` |
@@ -37,7 +37,9 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 | FMS panel coverage / sim floor | No coverage eject; MC ≥ `MIN_BACKTEST_START` | `pytest tests/test_fms_panel_coverage.py -q` |
 | E2E smoke (mock) | Mini backtest without API | `scripts/setup_mock_universe.py` then `scripts/run_harness_smoke.py` |
 
-**2026-12-05 (v1.15.4):** Rescue = FMS ≥ 1.5 stops installment sells; then §3.B cuts (hold→0; ≥4.5→200k/300k). Not Top20 new-entry. Tradeable ignored on exit/rescue, still zeros buys. How verified: 0.9 LIQ+sell; 2.0 ACCUM+no buy; 5/9 → 200k/300k; FMS≥1.5+Tradeable=False → ACCUM+no buy. Harness: `test_strategy_doc_parity.py`, `test_new_entry_top20.py`.
+**2026-12-05 (v1.15.5):** Rescue limited to Priority-2 `trend_exit` + FMS ≥ 1.5; Priority-3 `force_liquidity` never auto-rescues. How verified: P3 stays LIQ at FMS=8; P2 stamps reason + rescues; budgets unchanged. Harness: `test_strategy_doc_parity.py`, `test_trend_exit_gate.py`.
+
+**2026-12-05 (v1.15.4):** Rescue = FMS ≥ 1.5 stops installment sells; then §3.B cuts. Not Top20 new-entry. Tradeable ignored on exit/rescue, still zeros buys. Harness: `test_strategy_doc_parity.py`, `test_new_entry_top20.py`.
 
 **2026-12-05 (v1.15.3):** Misread Rescue as §3.B admit-only (superseded by v1.15.4).
 

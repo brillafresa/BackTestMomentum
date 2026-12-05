@@ -3,9 +3,10 @@ Harness: STRATEGY_DESCRIPTION.md §§3–5 trading-rule parity (doc is SSOT).
 
 Purpose
 -------
-Lock liquidation slices, Rescue (FMS ≥ 1.5 → stop installment sells; then
-§3.B absolute cuts for 0/200k/300k — NOT Top20 new-entry gated), trailing
-activation, and related doc/code edges with Mock OHLCV/FMS only.
+Lock liquidation slices, Rescue (Priority-2 trend-exit LIQUIDATING only:
+FMS ≥ 1.5 → stop installment sells; then §3.B cuts — NOT Top20-gated;
+Priority-3 force-liq never auto-rescues), trailing activation, and related
+doc/code edges with Mock OHLCV/FMS only.
 
 How to run
 ----------
@@ -24,6 +25,8 @@ import pytest
 
 from src.engine.backtester import Backtester
 from src.logic.strategy import (
+    LIQ_REASON_FORCE_LIQUIDITY,
+    LIQ_REASON_TREND_EXIT,
     Order,
     Position,
     PositionStatus,
@@ -154,6 +157,37 @@ def test_newly_force_liquidated_not_rescued_same_day():
     for t in forced:
         assert positions[t].status == PositionStatus.LIQUIDATING
         assert positions[t].newly_liquidating is True
+        assert positions[t].liquidation_reason == LIQ_REASON_FORCE_LIQUIDITY
+
+
+def test_priority3_force_liq_never_auto_rescued():
+    """Priority-3 LIQUIDATING stays selling even when FMS >= 1.5 next cycle."""
+    from src.logic.entry_gate import EntryGateConfig, GATE_NONE
+
+    engine = StrategyEngine(
+        max_positions=5, entry_gate=EntryGateConfig(gate_id=GATE_NONE)
+    )
+    flat = _flat(60, 100.0)
+    day = flat.index[-1]
+    pos = Position(
+        "P3.KS",
+        shares=5,
+        avg_price=50.0,
+        total_invested=250.0,
+        highest_3d_median=50.0,
+        status=PositionStatus.LIQUIDATING,
+        liquidation_start_shares=5,
+        liquidation_start_total_val=500.0,
+        newly_liquidating=False,
+        liquidation_reason=LIQ_REASON_FORCE_LIQUIDITY,
+    )
+    fms = pd.DataFrame({"FMS": [8.0]}, index=["P3.KS"])
+    orders = engine.get_orders(
+        day, {"P3.KS": pos}, fms, {"P3.KS": flat}, cash_balance=1e9
+    )
+    assert pos.status == PositionStatus.LIQUIDATING
+    assert pos.liquidation_reason == LIQ_REASON_FORCE_LIQUIDITY
+    assert any(o.signal_type == SignalType.SELL for o in orders)
 
 
 def test_liquidating_below_exit_keeps_selling():
@@ -174,6 +208,7 @@ def test_liquidating_below_exit_keeps_selling():
         status=PositionStatus.LIQUIDATING,
         liquidation_start_shares=5,
         liquidation_start_total_val=500.0,
+        liquidation_reason=LIQ_REASON_TREND_EXIT,
     )
     fms = pd.DataFrame({"FMS": [0.9]}, index=["WEAK.KS"])
     orders = engine.get_orders(
@@ -201,6 +236,7 @@ def test_liquidating_hold_band_stops_sells_without_buy():
         status=PositionStatus.LIQUIDATING,
         liquidation_start_shares=5,
         liquidation_start_total_val=500.0,
+        liquidation_reason=LIQ_REASON_TREND_EXIT,
     )
     fms = pd.DataFrame({"FMS": [2.0]}, index=["HOLD.KS"])
     orders = engine.get_orders(
@@ -231,6 +267,7 @@ def test_rescue_not_gated_on_top20_or_slot():
             status=PositionStatus.LIQUIDATING,
             liquidation_start_shares=5,
             liquidation_start_total_val=500.0,
+            liquidation_reason=LIQ_REASON_TREND_EXIT,
         ),
     }
     # RESCUE stronger so over-capacity Priority-3 hits SLOT, not RESCUE.
@@ -260,6 +297,7 @@ def test_rescue_then_accum_budget_tiers():
             status=PositionStatus.LIQUIDATING,
             liquidation_start_shares=5,
             liquidation_start_total_val=500.0,
+            liquidation_reason=LIQ_REASON_TREND_EXIT,
         )
 
     pos5 = _liq("T5")
@@ -297,6 +335,7 @@ def test_rescue_ignores_tradeable_but_budget_respects_it():
         status=PositionStatus.LIQUIDATING,
         liquidation_start_shares=5,
         liquidation_start_total_val=500.0,
+        liquidation_reason=LIQ_REASON_TREND_EXIT,
     )
     fms = pd.DataFrame({"FMS": [2.0], "Tradeable": [False]}, index=["NT.KS"])
     orders = engine.get_orders(

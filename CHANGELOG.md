@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.15.5] - 2026-12-05
+
+### Changed
+- **Rescue scope**: Only **Priority-2** (`liquidation_reason=trend_exit`) LIQUIDATING names auto-rescue on **FMS ≥ 1.5**. **Priority-3** force-liquidity (`force_liquidity`) never auto-rescues (cash/slot purpose). Field `Position.liquidation_reason` stamped on P2/P3 transitions.
+
+### Verification (harness)
+- `python -m pytest tests/test_strategy_doc_parity.py tests/test_trend_exit_gate.py tests/test_new_entry_top20.py -q`
+- Full isolation: `python -m pytest tests/ -q` then `python scripts/run_harness_smoke.py`
+
 ## [v1.15.4] - 2026-12-05
 
 ### Changed

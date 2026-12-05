@@ -2,10 +2,10 @@
 
 Use the repository issue tracker for concrete tasks. This file is only a signpost so newcomers know where work is tracked.
 
-- No in-repo checklist is maintained here; see **CHANGELOG.md** for shipped work (latest: **v1.15.4** — Rescue = FMS ≥ 1.5 stop-sells; then §3.B cuts).
+- No in-repo checklist is maintained here; see **CHANGELOG.md** for shipped work (latest: **v1.15.5** — Rescue = P2 trend_exit only).
 - Live vs lab axes: **docs/PRODUCTION_BASELINE.md**.
 - Verification policy: **HARNESS_RULES.md** (SSOT); AI project rules: **`.cursorrules`**; harness map: **DEVELOPMENT.md**.
-- v1.15.4 harness quick-check: `pytest tests/test_strategy_doc_parity.py tests/test_new_entry_top20.py -q`
+- v1.15.5 harness quick-check: `pytest tests/test_strategy_doc_parity.py tests/test_trend_exit_gate.py -q`
 - v1.15.0 harness quick-check: `pytest tests/test_accum_budget_tiers.py tests/test_trend_exit_gate.py tests/test_new_entry_top20.py -q`
 - v1.14.0 harness quick-check: `pytest tests/test_tradeability_med3.py tests/test_fms_alive_pullback.py tests/test_new_entry_top20.py -q`
 - v1.13.16 harness quick-check: `pytest tests/test_fms_panel_coverage.py -q`
@@ -14,6 +14,7 @@ Use the repository issue tracker for concrete tasks. This file is only a signpos
 
 | Version | Logic | Harness | How verified |
 |---------|-------|---------|--------------|
+| v1.15.5 | Rescue = P2 trend_exit only (+ FMS≥1.5); P3 never | `test_strategy_doc_parity`, `test_trend_exit_gate` | P3 stays LIQ at FMS=8; P2 rescues; reason stamped |
 | v1.15.4 | Rescue = FMS ≥ 1.5 stop-sells; then §3.B cuts | `test_strategy_doc_parity`, `test_new_entry_top20` | 0.9 LIQ; 2.0 ACCUM+0; 5/9→200k/300k; Tradeable=False→0 buy |
 | v1.15.3 | Rescue = §3.B admit only (superseded — misread intent) | — | — |
 | v1.15.2 | Rescue = FMS ≥ 1.5 (intent restored as v1.15.4) | — | — |

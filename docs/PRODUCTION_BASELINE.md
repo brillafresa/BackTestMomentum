@@ -1,6 +1,6 @@
 # Production baseline (what is actually applied)
 
-**Last confirmed:** 2026-12-05 (v1.15.4: Rescue = FMS ≥ 1.5 stop-sells; then §3.B cuts).
+**Last confirmed:** 2026-12-05 (v1.15.5: Rescue = P2 trend-exit only on FMS ≥ 1.5).
 
 This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab sessions under `logs/fms_lab/` are **experiments only** until Gate E promote.
 
@@ -8,7 +8,7 @@ This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab s
 
 | Axis | Value | SSOT |
 |------|--------|------|
-| App version | `v1.15.4` | [`src/metadata.py`](../src/metadata.py) |
+| App version | `v1.15.5` | [`src/metadata.py`](../src/metadata.py) |
 | FMS panel harmonize | native as-of clip; **no coverage% drop** | [`src/logic/fms_indicators.py`](../src/logic/fms_indicators.py) `coverage=None` |
 | Min backtest start | FX floor 2016-11-17 + ~200 bdays ≈ **2017-08-24** | [`src/logic/sim_bounds.py`](../src/logic/sim_bounds.py) `MIN_BACKTEST_START` |
 | FMS formula | `alive_pullback_v5` (pure float; **no −999 overwrite**) | [`src/logic/fms_features.py`](../src/logic/fms_features.py) `PRODUCTION_FORMULA_ID` |
@@ -22,7 +22,7 @@ This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab s
 | Hard stop | Low ≤ avg × **0.88** (−12%); fill `min(Open, stop)` | [`src/logic/strategy.py`](../src/logic/strategy.py) |
 | Trailing stop | Prior-day **3d Close median**; arm ≥ avg×1.07; trigger ≤ HWM×0.93; 50% sell; HWM reset to median | same; fields `highest_3d_median` / `reference_3d_median` |
 | Priority-2 trend exit | **FMS < 1.5** → LIQUIDATING | strategy `meets_trend_exit_gate` / `FMS_CUT_EXIT` |
-| Rescue | LIQUIDATING (excl. `newly_liquidating`) when **FMS ≥ 1.5** → stop sells; then §3.B cuts | `_rescue_liquidating_above_exit` / `meets_rescue_gate` |
+| Rescue | P2 `trend_exit` LIQUIDATING only when **FMS ≥ 1.5** → stop sells; P3 `force_liquidity` excluded; then §3.B cuts | `liquidation_reason` + `_rescue_liquidating_above_exit` |
 
 Strategy narrative (Korean): [`STRATEGY_DESCRIPTION.md`](../STRATEGY_DESCRIPTION.md).  
 FMS lab protocol: [`docs/FMS_CALIBRATION.md`](FMS_CALIBRATION.md).  

@@ -24,7 +24,13 @@ from typing import Dict
 import pandas as pd
 
 from src.logic.entry_gate import EntryGateConfig, GATE_NONE
-from src.logic.strategy import Position, PositionStatus, SignalType, StrategyEngine
+from src.logic.strategy import (
+    LIQ_REASON_TREND_EXIT,
+    Position,
+    PositionStatus,
+    SignalType,
+    StrategyEngine,
+)
 
 
 def _ohlcv(n: int = 60, close: float = 50.0) -> pd.DataFrame:
@@ -156,6 +162,7 @@ def test_liquidating_rescued_on_fms_ge_exit_even_hold_band():
             status=PositionStatus.LIQUIDATING,
             liquidation_start_shares=10,
             liquidation_start_total_val=500_000.0,
+            liquidation_reason=LIQ_REASON_TREND_EXIT,
         )
     }
     engine = StrategyEngine(
