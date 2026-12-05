@@ -1,21 +1,26 @@
 """
 Isolation harness: zero ACCUM budget must not buy (even 1 share).
 
+Purpose
+-------
+Lock that hold-band / zero absolute-cut budgets never emit or fill BUY
+(incl. the historical +90k 1-share exception path).
+
 Bug (pre-v1.13.12)
 ------------------
-Order generation could emit BUY with ``target_value=0`` when cohort median
-recomputed after ``potential_buys`` admission. Fill logic then treated
-``qty = int(0 / price) == 0`` as the +90k single-share exception, so any name
-with Open ≤ 90,000 KRW bought **1 share** (dashboard showed sub-100k fills).
+Order generation could emit BUY with ``target_value=0``; fill logic then
+treated ``qty = int(0 / price) == 0`` as the +90k single-share exception.
 
-Contract
---------
-- Strategy: no BUY order when recomputed daily budget ``tv <= 0``.
+Contract (v1.15.0)
+------------------
+- Strategy: no BUY when absolute-cut budget ``tv <= 0`` (e.g. FMS in hold band).
 - Engine: ``target_value <= 0`` never sizes a BUY (no +90k 1-share path).
 - Positive budget + share > budget but ≤ budget+90k still allows 1 share.
 
 How to run
 ----------
+From repo root::
+
     python -m pytest tests/test_zero_budget_buy.py -q
 """
 
@@ -73,27 +78,24 @@ def _accum(ticker: str, avg: float = 40_000.0) -> Position:
     )
 
 
-def test_strategy_skips_buy_when_cohort_top10_pushes_weak_name_to_zero() -> None:
-    """
-    Small ACCUM cohort (≤10) → A gets 300k; same-day high-FMS admits grow the
-    cohort past 10 and push weak A outside top-10 + below median → tv=0.
-    Must not emit a zero-budget BUY for A.
-    """
+def test_strategy_skips_buy_when_absolute_cut_puts_name_in_hold_band() -> None:
+    """Hold-band FMS (1.5 <= FMS < 4.5) must not emit a zero-budget BUY."""
     px = 50_000.0
-    # 9 held ACCUM (all ≤10 → 300k) + 5 strong new admits → cohort of 14
     held = [f"H{i}" for i in range(1, 10)]
     news = [f"N{i}" for i in range(1, 6)]
     frames = {t: _ohlcv([px] * 60) for t in held + news}
     day = frames["H1"].index[-1]
-    scores = {f"H{i}": float(50 - 5 * (i - 1)) for i in range(1, 10)}  # 50,45,..10
-    scores.update({f"N{i}": float(100 - 5 * (i - 1)) for i in range(1, 6)})  # 100..80
+    # H9 in hold band; others above 200k/300k cuts so buys still emit for them.
+    scores = {f"H{i}": 8.0 for i in range(1, 9)}
+    scores["H9"] = 3.0
+    scores.update({f"N{i}": 9.0 - 0.1 * i for i in range(1, 6)})
     fms = pd.DataFrame({"FMS": scores})
     positions = {t: _accum(t) for t in held}
     engine = StrategyEngine(entry_gate=EntryGateConfig(gate_id=GATE_NONE))
     orders = engine.get_orders(day, positions, fms, frames, cash_balance=1e9)
     buys = [o for o in orders if o.signal_type == SignalType.BUY]
     by_ticker = {o.ticker: o for o in buys}
-    assert "H9" not in by_ticker, "H9 must not BUY after falling outside cohort top-10"
+    assert "H9" not in by_ticker, "H9 hold-band FMS must not BUY"
     assert all((o.target_value or 0) > 0 for o in buys)
 
 

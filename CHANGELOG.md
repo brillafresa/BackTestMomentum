@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.15.0] - 2026-12-05
+
+### Changed
+- **Daily ACCUM budgets**: Absolute FMS cuts matching Momentum UI `적립/편출` — `FMS >= 7.5` → 300k; `FMS >= 4.5` → 200k; else 0 (적립중단). `Tradeable=False` (with FMS ≥ 1.5) → 0. Cohort top-10 / median ranking removed from `_get_target_value`.
+- **Priority-2 trend exit**: `FMS < 1.5` → `LIQUIDATING` (replaces EMA20 + 5d-under-SMA20 gate).
+
+### Verification (harness)
+- Absolute cuts / Tradeable: `tests/test_accum_budget_tiers.py`, `tests/test_audit_parity_fixes.py`, `tests/test_zero_budget_buy.py`
+- Trend exit FMS&lt;1.5: `tests/test_trend_exit_gate.py`
+- New-entry + tv&gt;0 under cuts: `tests/test_new_entry_top20.py`
+- Full isolation: `python -m pytest tests/ -q` then `python scripts/run_harness_smoke.py`
+
 ## [v1.14.0] - 2026-12-05
 
 ### Changed

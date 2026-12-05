@@ -1,8 +1,13 @@
 """
-Harness: Priority-2 trend exit gate.
+Harness: Priority-2 trend exit gate (Momentum FMS exit cut).
 
-ACCUMULATING → LIQUIDATING when:
-  Day-T close < EMA20 AND last 5 closes (incl. Day T) each < SMA20 (as-of that day).
+ACCUMULATING → LIQUIDATING when finite FMS < 1.5 (Tradeable ignored).
+
+How to run
+----------
+From repo root::
+
+    python -m pytest tests/test_trend_exit_gate.py -q
 """
 
 from __future__ import annotations
@@ -30,12 +35,8 @@ def _ohlcv(closes: List[float], start: str = "2024-01-02") -> pd.DataFrame:
     )
 
 
-def _flat_then_tail(n: int, base: float, tail: List[float]) -> pd.DataFrame:
-    return _ohlcv([base] * (n - len(tail)) + list(tail))
-
-
 def _accum(ticker: str, avg_price: float = 50.0) -> Position:
-    """avg_price low enough that hard/trailing stops do not fire on test dips."""
+    """avg_price low enough that hard/trailing stops do not fire on mild dips."""
     return Position(
         ticker,
         shares=10,
@@ -46,40 +47,39 @@ def _accum(ticker: str, avg_price: float = 50.0) -> Position:
     )
 
 
-def _run(df: pd.DataFrame) -> Position:
+def _run(fms_val: float) -> Position:
     engine = StrategyEngine(max_positions=100)
+    df = _ohlcv([100.0] * 60)
     day = df.index[-1]
     pos = _accum("T")
-    fms = pd.DataFrame({"FMS": [1.0]}, index=["T"])
+    fms = pd.DataFrame({"FMS": [fms_val]}, index=["T"])
     engine.get_orders(day, {"T": pos}, fms, {"T": df}, cash_balance=1e9)
     return pos
 
 
-def test_trend_exit_when_below_ema20_and_five_closes_under_sma20():
-    pos = _run(_flat_then_tail(60, 100.0, [70.0, 68.0, 66.0, 64.0, 62.0]))
+def test_trend_exit_when_fms_below_1_5():
+    pos = _run(1.0)
     assert pos.status == PositionStatus.LIQUIDATING
     assert pos.newly_liquidating is True
 
 
-def test_no_trend_exit_when_only_four_of_five_closes_under_sma20():
-    """Need all 5 closes < SMA20 — four is not enough."""
-    pos = _run(_flat_then_tail(60, 100.0, [100.0, 70.0, 68.0, 66.0, 64.0]))
+def test_no_trend_exit_at_exit_cut_boundary():
+    """FMS == 1.5 stays ACCUM (exclusive exit: FMS < 1.5)."""
+    pos = _run(1.5)
     assert pos.status == PositionStatus.ACCUMULATING
 
 
-def test_no_trend_exit_when_close_not_below_ema20():
-    pos = _run(_flat_then_tail(60, 100.0, [100.0, 100.0, 100.0, 100.0, 100.0]))
+def test_no_trend_exit_when_fms_above_cut():
+    pos = _run(5.0)
     assert pos.status == PositionStatus.ACCUMULATING
 
 
 def test_meets_trend_exit_gate_helper():
     engine = StrategyEngine()
-    assert engine.meets_trend_exit_gate(
-        _flat_then_tail(60, 100.0, [70.0, 68.0, 66.0, 64.0, 62.0])
-    )
-    assert not engine.meets_trend_exit_gate(
-        _flat_then_tail(60, 100.0, [100.0, 70.0, 68.0, 66.0, 64.0])
-    )
-    assert not engine.meets_trend_exit_gate(
-        _flat_then_tail(60, 100.0, [100.0, 100.0, 100.0, 100.0, 100.0])
-    )
+    fms_exit = pd.DataFrame({"FMS": [1.0]}, index=["T"])
+    fms_hold = pd.DataFrame({"FMS": [1.5]}, index=["T"])
+    fms_ok = pd.DataFrame({"FMS": [8.0]}, index=["T"])
+    assert engine.meets_trend_exit_gate("T", fms_exit)
+    assert not engine.meets_trend_exit_gate("T", fms_hold)
+    assert not engine.meets_trend_exit_gate("T", fms_ok)
+    assert not engine.meets_trend_exit_gate("MISSING", fms_ok)

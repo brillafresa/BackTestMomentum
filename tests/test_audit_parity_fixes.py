@@ -9,7 +9,7 @@ F3  Intraday hard-stop tickers do not consume ACCUM slots
 F5  Group 1 midpoint pool = all ACCUM (incl. tv=0 bottom half)
 F6  Trailing HWM uses post-entry closes only
 F7  Rescue cancels pending next-open SELL for that ticker
-F8  Tradeable == False never gets 200k/300k daily budget
+F8  Tradeable == False (or hold-band FMS) never gets 200k/300k daily budget
 F13 Trailing on 1-share position sells that share (progress)
 G1x Non-tradeable above midpoint skipped in Group 1
 
@@ -105,17 +105,17 @@ def test_small_lot_sell_progresses_when_one_share_above_200k() -> None:
 
 def test_fms_penalty_never_gets_positive_budget() -> None:
     engine = StrategyEngine()
-    # Sole ACCUM would be cohort top-1 → 300k without Tradeable guard
+    # High FMS would be 300k without Tradeable guard
     fms = pd.DataFrame(
         {
-            "FMS": {"DEAD": 99.0, **{f"U{i}": float(i) for i in range(2, 12)}},
+            "FMS": {"DEAD": 9.0, **{f"U{i}": 8.0 for i in range(2, 12)}},
             "Tradeable": {"DEAD": False, **{f"U{i}": True for i in range(2, 12)}},
         }
     )
     assert engine._get_target_value("DEAD", fms, {"DEAD"}) == 0.0
     fms2 = pd.DataFrame(
         {
-            "FMS": {"A": 50.0, "B": 40.0, "C": 1.0},
+            "FMS": {"A": 8.0, "B": 5.0, "C": 3.0},
             "Tradeable": {"A": False, "B": False, "C": True},
         }
     )

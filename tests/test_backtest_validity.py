@@ -211,7 +211,7 @@ def test_hard_stop_proceeds_count_toward_liquidity():
             status=PositionStatus.ACCUMULATING,
         ),
     }
-    fms = pd.DataFrame({"FMS": [1.0, 1.0]}, index=["STOPME", "KEEPME"])
+    fms = pd.DataFrame({"FMS": [8.0, 8.0]}, index=["STOPME", "KEEPME"])
     # Cash barely below KEEPME daily TV if hard-stop proceeds ignored;
     # with proceeds (100*50=5000 KRW for KR names) cash is ample.
     # Use .KS so FX=1.
@@ -222,7 +222,7 @@ def test_hard_stop_proceeds_count_toward_liquidity():
     positions["STOPME.KS"].ticker = "STOPME.KS"
     positions["KEEPME.KS"].ticker = "KEEPME.KS"
     data_map = {"STOPME.KS": df_stop, "KEEPME.KS": df_keep}
-    fms = pd.DataFrame({"FMS": [1.0, 1.0]}, index=["STOPME.KS", "KEEPME.KS"])
+    fms = pd.DataFrame({"FMS": [8.0, 8.0]}, index=["STOPME.KS", "KEEPME.KS"])
     # Scale hard-stop so proceeds cover KEEPME daily TV (FMS>0 / top ranks → up to 300k).
     # 7000 * 50 open = 350_000 KRW proceeds > 300k need.
     positions["STOPME.KS"].shares = 7000

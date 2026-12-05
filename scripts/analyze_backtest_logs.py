@@ -1098,7 +1098,7 @@ def build_hypotheses(report: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "impact": "medium",
                 "confidence": "medium",
                 "statement": (
-                    f"new_liquidating n={liq['n']} (EMA20+5d SMA20 gate era): mean +20d "
+                    f"new_liquidating n={liq['n']} (trend-exit / FMS<1.5 era): mean +20d "
                     f"{(liq.get('mean_ret_20') or 0)*100:.1f}%. "
                     f"Early-then-bounce {(cf_liq.get('pct_early_then_bounce') or 0)*100:.1f}% "
                     f"forgone ~{(cf_liq.get('forgone_pp') or 0)*100:.2f}pp (oracle upper bound)."

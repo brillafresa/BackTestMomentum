@@ -20,7 +20,8 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 
 | Area | What it protects | How to verify |
 |------|------------------|---------------|
-| ACCUM budget tiers (FMS) | `_get_target_value` **ACCUM cohort** top-10 / median → 300k/200k/0 | `pytest tests/test_accum_budget_tiers.py -q` |
+| ACCUM budget absolute cuts | `_get_target_value` FMS ≥7.5→300k / ≥4.5→200k / else 0 (+Tradeable) | `pytest tests/test_accum_budget_tiers.py -q` |
+| Trend exit FMS&lt;1.5 | Priority-2 ACCUM→LIQUIDATING | `pytest tests/test_trend_exit_gate.py -q` |
 | Liquidity Group 2 | FMS bottom-half ACCUM × Day-T mark KRW ascending | `pytest tests/test_force_liquidate_group2.py -q` |
 | Tradeable / Filter_Status (MED3 rules) | Momentum v5.1.0 schema; pure FMS; MED3 downside | `pytest tests/test_tradeability_med3.py -q` |
 | New-entry Top20 + entry gate | Combined FMS rank + `gate_vol_cap` | `test_new_entry_top20.py`, `test_entry_gate.py`, `test_strategy_entry_gate.py` |
@@ -34,6 +35,8 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 | Universe / HK / as-of | Screens, native calendar, FX scale | `test_universe_isolation.py`, `test_hk_and_native_asof.py`, `test_momentum_parity_audit.py` |
 | FMS panel coverage / sim floor | No coverage eject; MC ≥ `MIN_BACKTEST_START` | `pytest tests/test_fms_panel_coverage.py -q` |
 | E2E smoke (mock) | Mini backtest without API | `scripts/setup_mock_universe.py` then `scripts/run_harness_smoke.py` |
+
+**2026-12-05 (v1.15.0):** Absolute FMS budget cuts (7.5/4.5/1.5, Momentum UI) + trend exit `FMS < 1.5`. How verified: cut boundaries 300k/200k/0; Tradeable False → 0; FMS&lt;1.5 → LIQUIDATING; new-entry tv&gt;0 only ≥4.5. Harnesses: `test_accum_budget_tiers.py`, `test_trend_exit_gate.py`, `test_new_entry_top20.py`, `test_zero_budget_buy.py`.
 
 **2026-12-05 (v1.14.0):** FMS / Tradeable split (Momentum v5.1.0) — no FMS=-999 overwrite; `Tradeable`+`Filter_Status`; new entry + daily buy gate on Tradeable. How verified: DQ name → `Tradeable=False` + finite FMS ≠ -999 + MED3 `Filter_Status`; production `disqualified_symbols` no-op; legacy sparse still -999; non-tradeable blocked from admit/budget/Group1-above-midpoint. Harnesses: `test_tradeability_med3.py`, `test_fms_alive_pullback.py`, `test_accum_budget_tiers.py`, `test_audit_parity_fixes.py`, `test_new_entry_top20.py`.
 

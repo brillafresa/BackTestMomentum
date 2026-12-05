@@ -13,7 +13,7 @@ All business logic must be verifiable **without** live market data or external A
 | Engine | `src/engine/backtester.py`, `src/engine/monte_carlo.py` | Inject Mock `StorageManager` (or in-memory store) + Mock FX. No yfinance. |
 | Data I/O | `src/data/fetcher.py`, live `load_fx_for_fms()`, remote universe builds | **Out of harness scope.** Integration only after logic/engine pass harness. |
 
-**Hard rule:** A change to strategy (incl. ACCUM budget tiers, **Tradeable gates**, **hard/trailing stops**, **slot/liquidity force-liquidate**, **value-based fills**), FMS (incl. **pure score + Tradeable/Filter_Status**, **panel harmonize / coverage policy**), universe filtering, entry gate, sim calendar bounds (`MIN_BACKTEST_START`), or the day-by-day backtester loop is incomplete until a harness run proves the behavior with isolated Mock data.
+**Hard rule:** A change to strategy (incl. **absolute FMS budget cuts** 7.5/4.5/1.5, **FMS&lt;1.5 trend exit**, **Tradeable gates**, **hard/trailing stops**, **slot/liquidity force-liquidate**, **value-based fills**), FMS (incl. **pure score + Tradeable/Filter_Status**, **panel harmonize / coverage policy**), universe filtering, entry gate, sim calendar bounds (`MIN_BACKTEST_START`), or the day-by-day backtester loop is incomplete until a harness run proves the behavior with isolated Mock data.
 
 ## 2. Harness-Before-Code
 
@@ -61,8 +61,11 @@ python scripts/run_harness_smoke.py
 # Pytest isolation suite
 python -m pytest tests/ -q
 
-# Targeted: FMS ACCUM budget tiers (cohort top-10 → 300k / median → 200k / 0)
+# Targeted: FMS ACCUM absolute cuts (7.5 → 300k / 4.5 → 200k / else 0)
 python -m pytest tests/test_accum_budget_tiers.py -q
+
+# Targeted: Priority-2 trend exit (FMS < 1.5)
+python -m pytest tests/test_trend_exit_gate.py -q
 
 # Targeted: FMS panel coverage policy + MIN_BACKTEST_START
 python -m pytest tests/test_fms_panel_coverage.py -q

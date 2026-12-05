@@ -57,6 +57,10 @@ class StrategyEngine:
     # Combined-rank gate: candidate must be ≤ this FMS rank among
     # (ACCUMULATING ∪ same-day admits ∪ candidate).
     NEW_ENTRY_RANK_LIMIT = 20
+    # Absolute FMS cuts (Momentum UI 적립/편출 — config FMS_ACTION_CUT_*)
+    FMS_CUT_300K = 7.5
+    FMS_CUT_200K = 4.5
+    FMS_CUT_EXIT = 1.5
     # Intraday risk (STRATEGY_DESCRIPTION §3.C)
     HARD_STOP_MULT = 0.88  # −12% vs avg
     TRAIL_ACTIVATION_MULT = 1.07  # +7% vs avg
@@ -79,23 +83,21 @@ class StrategyEngine:
             return np.nan
         return prices.ewm(span=span, adjust=False).mean().iloc[-1]
 
-    def meets_trend_exit_gate(self, df: pd.DataFrame) -> bool:
+    def meets_trend_exit_gate(
+        self, ticker: str, universe_fms: pd.DataFrame
+    ) -> bool:
         """
-        Priority-2 trend exit: Day-T close < EMA20 and the last 5 closes
-        (incl. Day T) are each below that day's SMA20.
+        Priority-2 trend exit: finite pure FMS < FMS_CUT_EXIT (1.5).
+        Matches Momentum UI ``편출`` (Tradeable ignored).
         """
-        if df is None or len(df) < 24:
+        if universe_fms is None or universe_fms.empty:
             return False
-        close = df["Close"].astype(float)
-        ema20 = self.calculate_ema(close, 20)
-        if np.isnan(ema20) or float(close.iloc[-1]) >= float(ema20):
+        if "FMS" not in universe_fms.columns or ticker not in universe_fms.index:
             return False
-        sma20 = close.rolling(window=20, min_periods=20).mean()
-        tail_close = close.iloc[-5:]
-        tail_sma = sma20.iloc[-5:]
-        if tail_sma.isna().any():
+        fms_val = float(universe_fms.loc[ticker, "FMS"])
+        if fms_val != fms_val:  # NaN
             return False
-        return bool((tail_close < tail_sma).all())
+        return fms_val < self.FMS_CUT_EXIT
 
     def prior_day_3d_median(
         self,
@@ -183,47 +185,33 @@ class StrategyEngine:
         accumulating_tickers: set,
     ) -> float:
         """
-        Daily buy budget (KRW) from the **ACCUMULATING cohort** only
-        (``accumulating_tickers`` ∪ ``ticker``; caller excludes LIQUIDATING
-        and includes same-day admits). Not universe-wide FMS rank.
+        Daily buy budget (KRW) from absolute FMS cuts (Momentum UI 적립/편출).
 
-        - Cohort top 10 by FMS (desc; ticker asc tie-break) → 300,000
-        - Else FMS >= cohort median → 200,000
-        - Else → 0 (no buy; stay ACCUMULATING)
-        - Tradeable == False / FMS NaN → 0 always (Momentum v5.1.0)
+        ``accumulating_tickers`` is accepted for call-site compatibility but
+        unused — budget no longer depends on cohort rank / median.
+
+        Priority (mirrors ``classify_fms_action``):
+        - non-finite FMS → 0
+        - FMS < 1.5 → 0 (편출 handled by trend-exit gate)
+        - Tradeable == False → 0 (적립중단)
+        - FMS >= 7.5 → 300,000
+        - FMS >= 4.5 → 200,000
+        - else → 0 (적립중단)
         """
+        del accumulating_tickers  # absolute cuts; keep kwarg for callers
         fms_val = float("nan")
-        if ticker in universe_fms.index:
+        if ticker in universe_fms.index and "FMS" in universe_fms.columns:
             fms_val = float(universe_fms.loc[ticker, "FMS"])
 
-        # Non-tradeable / missing score: never positive daily buy (적립중단).
-        if not is_tradeable_in_frame(universe_fms, ticker) or (fms_val != fms_val):
+        if fms_val != fms_val:
             return 0.0
-
-        cohort = set(accumulating_tickers) | {ticker}
-        scores: Dict[str, float] = {}
-        for t in cohort:
-            if t in universe_fms.index:
-                v = float(universe_fms.loc[t, "FMS"])
-            elif t == ticker:
-                v = float(fms_val)
-            else:
-                continue
-            if v == v:  # drop NaN
-                scores[t] = v
-        if ticker not in scores:
+        if fms_val < self.FMS_CUT_EXIT:
             return 0.0
-
-        # Stable top-10 cut so tied FMS still yield a finite 300k cohort.
-        ordered = sorted(scores.keys(), key=lambda t: (-scores[t], str(t)))
-        top10 = set(ordered[:10])
-        if ticker in top10:
+        if not is_tradeable_in_frame(universe_fms, ticker):
+            return 0.0
+        if fms_val >= self.FMS_CUT_300K:
             return 300_000.0
-
-        median = float(np.median(list(scores.values())))
-        if median != median:
-            return 0.0
-        if fms_val >= median:
+        if fms_val >= self.FMS_CUT_200K:
             return 200_000.0
         return 0.0
 
@@ -521,8 +509,10 @@ class StrategyEngine:
 
             if p.status == PositionStatus.ACCUMULATING:
                 df = data_map.get(ticker)
-                if df is not None and self.meets_trend_exit_gate(df):
-                     current_close = float(df["Close"].iloc[-1])
+                if self.meets_trend_exit_gate(ticker, universe_fms):
+                     current_close = (
+                         float(df["Close"].iloc[-1]) if df is not None and not df.empty else 0.0
+                     )
                      p.status = PositionStatus.LIQUIDATING
                      p.liquidation_start_total_val = self._krw_value(
                          ticker, p.shares, current_close, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
@@ -854,7 +844,7 @@ class StrategyEngine:
                 continue
 
             tv = self._get_target_value(ticker, universe_fms, accum_for_budget)
-            # Cohort median can rise after same-day admits; never emit tv<=0 BUY
+            # Absolute cuts / Tradeable can yield tv=0; never emit that BUY
             # (fill path used to treat 0 as +90k → 1-share buys under 90k KRW).
             if tv <= 0:
                 continue

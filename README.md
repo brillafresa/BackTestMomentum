@@ -1,6 +1,6 @@
 # Event-Driven Momentum Backtesting System
 
-![Version](https://img.shields.io/badge/version-v1.14.0-blue)
+![Version](https://img.shields.io/badge/version-v1.15.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-green)
 
 A sophisticated backtesting system simulating a "Daily Installment Buying & Selling" strategy using Monte Carlo methods.
@@ -103,9 +103,9 @@ This system backtests a momentum “daily installment” style strategy. **Highl
 
 ## Strategy Logic
 The strategy implements:
-1.  **Accumulation**: Daily installment buying. New entry only if the name would rank in the **top 20 by FMS** among current `ACCUMULATING` + same-day admits + itself (fill free slots only). Price capped at Budget + 90,000 KRW.
-2.  **Trend exit**: Switch ACCUMULATING → LIQUIDATING when Day-T close < EMA20 **and** the last 5 closes (incl. Day T) are each below that day’s SMA20.
-3.  **Liquidation**: Value-based selling rules (FIFO). Forces max **10 stocks per day** into liquidation if cash is insufficient, prioritizing stocks below the `(EMA50 + EMA20)/2` midpoint, followed by the lowest 1-month return laggards.
+1.  **Accumulation**: Daily installment buying by absolute FMS cuts (≥7.5 → 300k, ≥4.5 → 200k, else 0 / hold; Tradeable=False → 0). New entry only if the name would rank in the **top 20 by FMS** among current `ACCUMULATING` + same-day admits + itself **and** Tradeable (fill free slots only). Price capped at Budget + 90,000 KRW.
+2.  **Trend exit**: Switch ACCUMULATING → LIQUIDATING when pure **FMS < 1.5**.
+3.  **Liquidation**: Value-based selling rules (FIFO). Forces max **10 stocks per day** into liquidation if cash is insufficient, prioritizing stocks below the `(EMA50 + EMA20)/2` midpoint, then ACCUM FMS bottom-half by Day-T mark KRW.
 4.  **Risk Management (Intraday)**:
     *   **Hard Stop**: Triggered if Intraday Low $\le$ -12% (Immediate Market Sell).
     *   **Trailing Stop**: Defines High based on **Prior Day's 3-Day Close Median**.

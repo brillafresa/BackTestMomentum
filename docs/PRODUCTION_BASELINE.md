@@ -1,6 +1,6 @@
 # Production baseline (what is actually applied)
 
-**Last confirmed:** 2026-12-05 (v1.14.0: FMS / Tradeable split, Momentum v5.1.0).
+**Last confirmed:** 2026-12-05 (v1.15.0: absolute FMS budget cuts + FMS&lt;1.5 trend exit).
 
 This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab sessions under `logs/fms_lab/` are **experiments only** until Gate E promote.
 
@@ -8,20 +8,20 @@ This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab s
 
 | Axis | Value | SSOT |
 |------|--------|------|
-| App version | `v1.14.0` | [`src/metadata.py`](../src/metadata.py) |
+| App version | `v1.15.0` | [`src/metadata.py`](../src/metadata.py) |
 | FMS panel harmonize | native as-of clip; **no coverage% drop** | [`src/logic/fms_indicators.py`](../src/logic/fms_indicators.py) `coverage=None` |
 | Min backtest start | FX floor 2016-11-17 + ~200 bdays ≈ **2017-08-24** | [`src/logic/sim_bounds.py`](../src/logic/sim_bounds.py) `MIN_BACKTEST_START` |
 | FMS formula | `alive_pullback_v5` (pure float; **no −999 overwrite**) | [`src/logic/fms_features.py`](../src/logic/fms_features.py) `PRODUCTION_FORMULA_ID` |
 | FMS params session | `cal_fms_20260730_190637` | same file `PRODUCTION_SESSION_ID` / `PRODUCTION_ALIVE_PULLBACK_PARAMS` |
 | Tradeability | `Tradeable` (bool) + `Filter_Status`; TR/prev_close>30% (63d); **MED3** downside <-7% ≥4/20d | [`src/logic/analysis.py`](../src/logic/analysis.py); version `tr_v4_tradeable_tr30_med3_dd07x4` |
 | New-entry rank | Top **20** (combined ACCUM ∪ admits ∪ candidate) **AND** `Tradeable` | [`src/logic/strategy.py`](../src/logic/strategy.py) `NEW_ENTRY_RANK_LIMIT` |
-| Daily ACCUM budgets | 300k / 200k / **0** KRW by **ACCUM-cohort FMS**; `Tradeable=False` → 0 | strategy `_get_target_value` |
+| Daily ACCUM budgets | Absolute cuts: **≥7.5 → 300k**, **≥4.5 → 200k**, else **0**; `Tradeable=False` → 0 | strategy `FMS_CUT_*` / `_get_target_value` |
 | Liquidity Group 2 | ACCUM FMS bottom half, Day-T mark KRW ascending (≤10/day with Group 1) | strategy liquidity block |
 | Entry cool-down | **off** (0) | no injectable; removed with R3 reject |
 | Entry gate (Score B) | **`gate_vol_cap`** (`Vol20_Ann > 0.45` skip new admits) | [`src/logic/entry_gate.py`](../src/logic/entry_gate.py) `EntryGateConfig.production()` |
 | Hard stop | Low ≤ avg × **0.88** (−12%); fill `min(Open, stop)` | [`src/logic/strategy.py`](../src/logic/strategy.py) |
 | Trailing stop | Prior-day **3d Close median**; arm ≥ avg×1.07; trigger ≤ HWM×0.93; 50% sell; HWM reset to median | same; fields `highest_3d_median` / `reference_3d_median` |
-| Priority-2 trend exit | as in STRATEGY_DESCRIPTION | unchanged by Reset/L1 |
+| Priority-2 trend exit | **FMS < 1.5** → LIQUIDATING | strategy `meets_trend_exit_gate` / `FMS_CUT_EXIT` |
 
 Strategy narrative (Korean): [`STRATEGY_DESCRIPTION.md`](../STRATEGY_DESCRIPTION.md).  
 FMS lab protocol: [`docs/FMS_CALIBRATION.md`](FMS_CALIBRATION.md).  
@@ -42,13 +42,13 @@ EQ gate protocol: [`docs/ENTRY_QUALITY_EXHAUSTIVE.md`](ENTRY_QUALITY_EXHAUSTIVE.
 ## How to verify quickly
 
 ```text
-python -c "from src.logic.fms_features import PRODUCTION_FORMULA_ID, PRODUCTION_SESSION_ID; from src.logic.entry_gate import EntryGateConfig; from src.logic.strategy import StrategyEngine; g=EntryGateConfig.production(); e=StrategyEngine; print(PRODUCTION_FORMULA_ID, PRODUCTION_SESSION_ID, g.gate_id, e.NEW_ENTRY_RANK_LIMIT, e.HARD_STOP_MULT, e.TRAIL_MEDIAN_WINDOW)"
+python -c "from src.logic.fms_features import PRODUCTION_FORMULA_ID, PRODUCTION_SESSION_ID; from src.logic.entry_gate import EntryGateConfig; from src.logic.strategy import StrategyEngine; g=EntryGateConfig.production(); e=StrategyEngine; print(PRODUCTION_FORMULA_ID, PRODUCTION_SESSION_ID, g.gate_id, e.NEW_ENTRY_RANK_LIMIT, e.FMS_CUT_300K, e.FMS_CUT_200K, e.FMS_CUT_EXIT, e.HARD_STOP_MULT, e.TRAIL_MEDIAN_WINDOW)"
 ```
 
-Expected: `alive_pullback_v5` · `cal_fms_20260730_190637` · `gate_vol_cap` · `20` · `0.88` · `3`.
+Expected: `alive_pullback_v5` · `cal_fms_20260730_190637` · `gate_vol_cap` · `20` · `7.5` · `4.5` · `1.5` · `0.88` · `3`.
 
-Budget tiers (FMS → 300k / 200k / 0), Group 2 mark-KRW, stops, zero-budget, audit parity, Tradeable/MED3, panel coverage / sim floor:
+Absolute budget cuts, trend exit, Group 2, stops, zero-budget, audit parity, Tradeable/MED3, panel coverage:
 
 ```text
-python -m pytest tests/test_accum_budget_tiers.py tests/test_force_liquidate_group2.py tests/test_trailing_stop_hwm.py tests/test_zero_budget_buy.py tests/test_audit_parity_fixes.py tests/test_tradeability_med3.py tests/test_fms_panel_coverage.py tests/test_new_entry_top20.py -q
+python -m pytest tests/test_accum_budget_tiers.py tests/test_trend_exit_gate.py tests/test_force_liquidate_group2.py tests/test_trailing_stop_hwm.py tests/test_zero_budget_buy.py tests/test_audit_parity_fixes.py tests/test_tradeability_med3.py tests/test_fms_panel_coverage.py tests/test_new_entry_top20.py -q
 ```
