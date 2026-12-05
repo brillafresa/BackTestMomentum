@@ -35,7 +35,10 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 | Entry autopsy | Hard≤30d vs survivor feature deltas | `test_fms_entry_autopsy.py` + `scripts/fms_entry_autopsy.py` |
 | Universe / HK / as-of | Screens, native calendar, FX scale | `test_universe_isolation.py`, `test_hk_and_native_asof.py`, `test_momentum_parity_audit.py` |
 | FMS panel coverage / sim floor | No coverage eject; MC ≥ `MIN_BACKTEST_START` | `pytest tests/test_fms_panel_coverage.py -q` |
+| End-of-run chart snapshots | growth + portfolio HTML/PNG under `logs/chart_snapshots/` | `pytest tests/test_chart_export.py -q` |
 | E2E smoke (mock) | Mini backtest without API | `scripts/setup_mock_universe.py` then `scripts/run_harness_smoke.py` |
+
+**2026-12-05 (v1.15.6):** After each MC turn, export growth + portfolio charts to `logs/chart_snapshots/<sim>/run_N/` (HTML always; PNG via kaleido). How verified: mock history → HTML files; empty noop. Harness: `test_chart_export.py`.
 
 **2026-12-05 (v1.15.5):** Rescue limited to Priority-2 `trend_exit` + FMS ≥ 1.5; Priority-3 `force_liquidity` never auto-rescues. How verified: P3 stays LIQ at FMS=8; P2 stamps reason + rescues; budgets unchanged. Harness: `test_strategy_doc_parity.py`, `test_trend_exit_gate.py`.
 

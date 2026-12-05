@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import List, Dict, Optional
 
 from src.engine.backtester import Backtester
+from src.engine.chart_export import export_run_charts
 from src.data.storage import StorageManager
 from src.data.fetcher import DataFetcher
 from src.logic.sim_bounds import MIN_BACKTEST_START
@@ -78,6 +79,22 @@ class MonteCarloRunner:
                           run_id=i+1)
             bt.set_master_list(self.master_list)
             bt.run()
+
+            # End-of-turn chart PNGs/HTML for overnight dashboard review
+            try:
+                export_run_charts(
+                    bt.history,
+                    {
+                        "initial_capital": bt.initial_capital,
+                        "start_date": bt.start_date.strftime("%Y-%m-%d"),
+                        "end_date": bt.end_date.strftime("%Y-%m-%d"),
+                        "simulation_id": simulation_id,
+                        "run_id": i + 1,
+                    },
+                    log_dir=bt.log_dir,
+                )
+            except Exception as e:
+                logger.error("Chart snapshot export failed for run %s: %s", i + 1, e)
             
             # Collect metrics with ID
             self.collect_metrics(bt.history, simulation_id, i+1)

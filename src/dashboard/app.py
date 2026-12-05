@@ -159,6 +159,15 @@ m3.metric("현금", f"₩{cash:,.0f}")
 m4.metric("보유 종목", f"{pos_count} 개")
 
 # --- CHARTS ---
+# End-of-run PNG/HTML copies are also written by the engine to
+# logs/chart_snapshots/<simulation_id>/run_<N>/ (see src/engine/chart_export.py).
+_sim = metadata.get("simulation_id", "")
+_run = metadata.get("run_id", "")
+if _sim:
+    st.caption(
+        f"턴 종료 차트 스냅샷: `logs/chart_snapshots/{_sim}/run_{_run}/` "
+        "(growth / portfolio · .png 또는 .html)"
+    )
 c1, c2 = st.columns([1, 1])
 
 df_hist = pd.DataFrame(history)

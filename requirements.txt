@@ -5,6 +5,7 @@ yfinance
 pyarrow
 streamlit
 plotly
+kaleido
 watchdog
 scipy
 fastparquet

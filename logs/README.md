@@ -8,6 +8,8 @@ Typical contents after a run:
 |------|------|
 | `simulation_state.json` | Latest serialized history for the dashboard (includes FMS fingerprints when present) |
 | `snapshots/<simulation_id>/run_*/snapshot_*.json` | Optional per-day event dumps (FMS `scorer_fingerprint` / `production_fingerprint`) |
+| `chart_snapshots/<simulation_id>/run_*/growth.png` (+ `.html`) | **End-of-run** growth curve (Base 100 log) for overnight review |
+| `chart_snapshots/<simulation_id>/run_*/portfolio.png` (+ `.html`) | **End-of-run** portfolio stacked area; HTML always written, PNG needs `kaleido` |
 | `simulation_report_dry.csv` / `simulation_report_full.csv` | Monte Carlo CSV outputs (when enabled) |
 | `fms_lab/` | FMS / EQ lab (**local only**). Keep baselines, coverage/FX reports, hypotheses, and `RETROSPECTIVE.md` / `gate_c_summary.json`. Purge bulky `candidates/`, caches, and Gate BT dumps after the session closes (`docs/FMS_CALIBRATION.md` §7). Live vs lab: `docs/PRODUCTION_BASELINE.md`. |
 | `observe_*/` | Ad-hoc observation BTs (local only) |

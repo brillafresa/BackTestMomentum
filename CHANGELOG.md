@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.15.6] - 2026-12-05
+
+### Added
+- **End-of-run chart snapshots**: After each Monte Carlo turn, write growth + portfolio charts to `logs/chart_snapshots/<simulation_id>/run_<N>/` (HTML always; PNG when `kaleido` is installed). Module: `src/engine/chart_export.py`. Wired from `MonteCarloRunner` so overnight `run_dashboard` / `--full` runs accumulate images even if Streamlit is idle.
+
+### Verification (harness)
+- `python -m pytest tests/test_chart_export.py -q`
+- Full isolation: `python -m pytest tests/ -q`
+
 ## [v1.15.5] - 2026-12-05
 
 ### Changed

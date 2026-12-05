@@ -1,6 +1,6 @@
 # Production baseline (what is actually applied)
 
-**Last confirmed:** 2026-12-05 (v1.15.5: Rescue = P2 trend-exit only on FMS ≥ 1.5).
+**Last confirmed:** 2026-12-05 (v1.15.6: end-of-run chart snapshots under `logs/chart_snapshots/`).
 
 This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab sessions under `logs/fms_lab/` are **experiments only** until Gate E promote.
 
@@ -8,7 +8,8 @@ This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab s
 
 | Axis | Value | SSOT |
 |------|--------|------|
-| App version | `v1.15.5` | [`src/metadata.py`](../src/metadata.py) |
+| App version | `v1.15.6` | [`src/metadata.py`](../src/metadata.py) |
+| End-of-run charts | growth + portfolio → `logs/chart_snapshots/<sim>/run_N/` | [`src/engine/chart_export.py`](../src/engine/chart_export.py) |
 | FMS panel harmonize | native as-of clip; **no coverage% drop** | [`src/logic/fms_indicators.py`](../src/logic/fms_indicators.py) `coverage=None` |
 | Min backtest start | FX floor 2016-11-17 + ~200 bdays ≈ **2017-08-24** | [`src/logic/sim_bounds.py`](../src/logic/sim_bounds.py) `MIN_BACKTEST_START` |
 | FMS formula | `alive_pullback_v5` (pure float; **no −999 overwrite**) | [`src/logic/fms_features.py`](../src/logic/fms_features.py) `PRODUCTION_FORMULA_ID` |
