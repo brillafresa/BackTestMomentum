@@ -13,7 +13,7 @@ All business logic must be verifiable **without** live market data or external A
 | Engine | `src/engine/backtester.py`, `src/engine/monte_carlo.py` | Inject Mock `StorageManager` (or in-memory store) + Mock FX. No yfinance. |
 | Data I/O | `src/data/fetcher.py`, live `load_fx_for_fms()`, remote universe builds | **Out of harness scope.** Integration only after logic/engine pass harness. |
 
-**Hard rule:** A change to strategy (incl. **absolute FMS budget cuts** 7.5→500k / 4.5→300k / 1.5 exit, **FMS&lt;1.5 trend exit**, **Rescue P2-only FMS≥1.5 stop-sells**, **Tradeable gates**, **hard/trailing stops**, **slot/liquidity force-liquidate**, **liq pace 500k / 1/10**, **value-based fills**), FMS (incl. **pure score + Tradeable/Filter_Status**, **panel harmonize / coverage policy**), universe filtering, entry gate (`gate_none` production), sim calendar bounds (`MIN_BACKTEST_START`), or the day-by-day backtester loop is incomplete until a harness run proves the behavior with isolated Mock data.
+**Hard rule:** A change to strategy (incl. **absolute FMS budget cuts** 7.5→500k / 4.5→300k / 0.75 exit, **FMS&lt;0.75 trend exit**, **Rescue P2-only FMS≥0.75 stop-sells**, **leveraged/inverse universe policy (Momentum mirror)**, **Tradeable gates**, **hard/trailing stops**, **slot/liquidity force-liquidate**, **liq pace 500k / 1/10**, **value-based fills**), FMS (incl. **pure score + Tradeable/Filter_Status**, **panel harmonize / coverage policy**), universe filtering, entry gate (`gate_none` production), sim calendar bounds (`MIN_BACKTEST_START`), or the day-by-day backtester loop is incomplete until a harness run proves the behavior with isolated Mock data.
 
 ## 2. Harness-Before-Code
 
@@ -64,10 +64,13 @@ python -m pytest tests/ -q
 # Targeted: FMS ACCUM absolute cuts (7.5 → 500k / 4.5 → 300k / else 0)
 python -m pytest tests/test_accum_budget_tiers.py -q
 
-# Targeted: Priority-2 trend exit (FMS < 1.5)
-python -m pytest tests/test_trend_exit_gate.py -q
+# Targeted: Priority-2 trend exit (FMS < 0.75, v1.17.0)
+python -m pytest tests/test_trend_exit_gate.py tests/test_trend_exit_cut_075.py -q
 
-# Targeted: Rescue = P2 trend_exit + FMS ≥ 1.5 (P3 excluded); then §3.B cuts
+# Targeted: Leveraged/inverse policy (Momentum v5.2.1 mirror) + source manifest integrity
+python -m pytest tests/test_leveraged_inverse_policy.py tests/test_policy_source_integrity.py -q
+
+# Targeted: Rescue = P2 trend_exit + FMS ≥ 0.75 (P3 excluded); then §3.B cuts
 python -m pytest tests/test_strategy_doc_parity.py tests/test_new_entry_top20.py tests/test_trend_exit_gate.py -q
 
 # Targeted: FMS panel coverage policy + MIN_BACKTEST_START

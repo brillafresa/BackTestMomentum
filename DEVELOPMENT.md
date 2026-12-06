@@ -21,14 +21,15 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 | Area | What it protects | How to verify |
 |------|------------------|---------------|
 | ACCUM budget absolute cuts | `_get_target_value` FMS ≥7.5→500k / ≥4.5→300k / else 0 (+Tradeable) | `pytest tests/test_accum_budget_tiers.py -q` |
-| Trend exit FMS&lt;1.5 | Priority-2 ACCUM→LIQUIDATING | `pytest tests/test_trend_exit_gate.py -q` |
+| Trend exit FMS&lt;0.75 | Priority-2 ACCUM→LIQUIDATING (v1.17.0 cut) | `pytest tests/test_trend_exit_gate.py tests/test_trend_exit_cut_075.py -q` |
+| Leveraged/inverse policy | Momentum v5.2.1 mirror: curated US L&I, KRX label, HK codes, Korean keywords, fail-open denylist; master list + daily universe | `pytest tests/test_leveraged_inverse_policy.py tests/test_policy_source_integrity.py -q` |
 | Liquidity Group 2 | FMS bottom-half ACCUM × Day-T mark KRW ascending | `pytest tests/test_force_liquidate_group2.py -q` |
 | Tradeable / Filter_Status (MED3 rules) | Momentum v5.1.0 schema; pure FMS; MED3 downside | `pytest tests/test_tradeability_med3.py -q` |
 | New-entry Top20 + entry gate | Combined FMS rank; production `gate_none`; lab `gate_vol_cap` | `test_new_entry_top20.py`, `test_entry_gate.py`, `test_strategy_entry_gate.py` |
 | Hard / trailing stops | −12% hard; prior-day 3d Close median trail HWM; full trail frees slot | `test_trailing_stop_hwm.py`, `test_strategy_doc_parity.py`, `test_backtest_validity.py` |
 | Zero-budget BUY guard | `tv<=0` must not emit/fill 1-share (+90k) buys | `test_zero_budget_buy.py` |
 | Audit parity pack | slots/hard-stop, Group1 all-ACCUM, SELL≥1, −999, rescue pending, trail post-entry | `test_audit_parity_fixes.py` |
-| Rescue P2-only FMS≥1.5 | trend_exit LIQ→ACCUM; P3 force_liquidity never; then §3.B cuts | `test_strategy_doc_parity.py`, `test_trend_exit_gate.py` |
+| Rescue P2-only FMS≥0.75 | trend_exit LIQ→ACCUM; P3 force_liquidity never; then §3.B cuts | `test_strategy_doc_parity.py`, `test_trend_exit_gate.py` |
 | Doc parity / FX / holidays | Liquidation 500k / 1/10, T+1, trail activation, pending cancel | `test_strategy_doc_parity.py`, `test_backtest_validity.py` |
 | FMS v5 `alive_pullback` | Frozen params, golden, reference-invariance | `test_fms_alive_pullback.py`, `test_fms_params_inject.py` |
 | FMS lab / L2–L3 formulas | Session budgets, panel smoke, formula finite scores | `test_fms_lab_smoke.py`, `test_fms_l2_formulas.py`, `test_fms_l3_formulas.py` |
@@ -37,6 +38,8 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 | FMS panel coverage / sim floor | No coverage eject; MC ≥ `MIN_BACKTEST_START` | `pytest tests/test_fms_panel_coverage.py -q` |
 | End-of-run chart snapshots | growth + portfolio HTML/PNG under `logs/chart_snapshots/` | `pytest tests/test_chart_export.py -q` |
 | E2E smoke (mock) | Mini backtest without API | `scripts/setup_mock_universe.py` then `scripts/run_harness_smoke.py` |
+
+**2026-12-06 (v1.17.0):** Momentum v5.2.1 sync. Leveraged/inverse ETFs excluded from US/KR/HK (`core/universe_policy.py` byte mirror, `policy_data/SOURCE.json` pins commit `228710f` and sha256). Legacy substring heuristic removed (it had excluded INVH, LEVI, GPRO, PROK, FLEX, IMAX). Korean universe mirrored (933 symbols). Trend exit cut 1.5 → 0.75. Harnesses: `test_leveraged_inverse_policy`, `test_policy_source_integrity`, `test_trend_exit_cut_075`. Sync check: `python scripts/check_momentum_sync.py`.
 
 **2026-12-06 (v1.16.3):** Monitoring log completeness: hard-stop / full trailing exit / liquidation sells / buys / liquidation start / rescue all log with `[YYYY-MM-DD]` sim date (no strategy change). Harness: `test_log_dates`.
 

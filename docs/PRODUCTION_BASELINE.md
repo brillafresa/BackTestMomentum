@@ -8,7 +8,7 @@ This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab s
 
 | Axis | Value | SSOT |
 |------|--------|------|
-| App version | `v1.16.3` | [`src/metadata.py`](../src/metadata.py) |
+| App version | `v1.17.0` | [`src/metadata.py`](../src/metadata.py) |
 | End-of-run charts | growth + portfolio → `logs/chart_snapshots/<sim>/run_N/` | [`src/engine/chart_export.py`](../src/engine/chart_export.py) |
 | FMS panel harmonize | native as-of clip; **no coverage% drop** | [`src/logic/fms_indicators.py`](../src/logic/fms_indicators.py) `coverage=None` |
 | Min backtest start | FX floor 2016-11-17 + ~200 bdays ≈ **2017-08-24** | [`src/logic/sim_bounds.py`](../src/logic/sim_bounds.py) `MIN_BACKTEST_START` |
@@ -23,8 +23,8 @@ This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab s
 | Entry gate (Score B) | **`gate_none`** (vol cap off); lab may inject `gate_vol_cap` | [`src/logic/entry_gate.py`](../src/logic/entry_gate.py) `EntryGateConfig.production()` |
 | Hard stop | Low ≤ avg × **0.88** (−12%); fill `min(Open, stop)` | [`src/logic/strategy.py`](../src/logic/strategy.py) |
 | Trailing stop | Prior-day **3d Close median**; arm ≥ avg×1.07; trigger ≤ HWM×0.93; 50% sell; HWM reset to median; full trail exit frees ACCUM slot | same; fields `highest_3d_median` / `reference_3d_median` |
-| Priority-2 trend exit | **FMS < 1.5** → LIQUIDATING | strategy `meets_trend_exit_gate` / `FMS_CUT_EXIT` |
-| Rescue | P2 `trend_exit` LIQUIDATING only when **FMS ≥ 1.5** → stop sells; P3 `force_liquidity` excluded; then §3.B cuts | `liquidation_reason` + `_rescue_liquidating_above_exit` |
+| Priority-2 trend exit | **FMS < 0.75** → LIQUIDATING (v1.17.0; was 1.5) | strategy `meets_trend_exit_gate` / `FMS_CUT_EXIT` |
+| Rescue | P2 `trend_exit` LIQUIDATING only when **FMS ≥ 0.75** → stop sells; P3 `force_liquidity` excluded; then §3.B cuts | `liquidation_reason` + `_rescue_liquidating_above_exit` |
 
 Strategy narrative (Korean): [`STRATEGY_DESCRIPTION.md`](../STRATEGY_DESCRIPTION.md).  
 FMS lab protocol: [`docs/FMS_CALIBRATION.md`](FMS_CALIBRATION.md).  
@@ -49,7 +49,7 @@ EQ gate protocol: [`docs/ENTRY_QUALITY_EXHAUSTIVE.md`](ENTRY_QUALITY_EXHAUSTIVE.
 python -c "from src.logic.fms_features import PRODUCTION_FORMULA_ID, PRODUCTION_SESSION_ID; from src.logic.entry_gate import EntryGateConfig; from src.logic.strategy import StrategyEngine; g=EntryGateConfig.production(); e=StrategyEngine; print(PRODUCTION_FORMULA_ID, PRODUCTION_SESSION_ID, g.gate_id, e.NEW_ENTRY_RANK_LIMIT, e.FMS_CUT_500K, e.FMS_CUT_300K, e.FMS_CUT_EXIT, e.ACCUM_BUDGET_HIGH, e.ACCUM_BUDGET_MID, e.LIQ_SMALL_DAILY_KRW, e.LIQ_LARGE_SLICE_DAYS, e.HARD_STOP_MULT, e.TRAIL_MEDIAN_WINDOW)"
 ```
 
-Expected: `alive_pullback_v5` · `cal_fms_20260730_190637` · `gate_none` · `20` · `7.5` · `4.5` · `1.5` · `500000` · `300000` · `500000` · `10` · `0.88` · `3`.
+Expected: `alive_pullback_v5` · `cal_fms_20260730_190637` · `gate_none` · `20` · `7.5` · `4.5` · `0.75` · `500000` · `300000` · `500000` · `10` · `0.88` · `3`.
 
 Absolute budget cuts, trend exit, Group 2, stops, zero-budget, audit parity, Tradeable/MED3, panel coverage:
 

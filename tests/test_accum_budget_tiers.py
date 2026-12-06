@@ -5,7 +5,7 @@ Purpose
 -------
 Prove that ``StrategyEngine._get_target_value`` maps pure FMS (+ Tradeable)
 to 500k / 300k / 0 using the same cuts as Momentum ``classify_fms_action``
-(7.5 / 4.5 / 1.5). Cohort rank / median is not used.
+(7.5 / 4.5 / exit 0.75). Cohort rank / median is not used.
 
 How to run
 ----------
@@ -17,7 +17,7 @@ Contract
 --------
 - FMS >= 7.5 and Tradeable → 500,000 KRW
 - FMS >= 4.5 (and < 7.5) and Tradeable → 300,000 KRW
-- Else (incl. 1.5 <= FMS < 4.5, or Tradeable False with FMS >= 1.5) → 0
+- Else (incl. 0.75 <= FMS < 4.5, or Tradeable False with FMS >= 0.75) → 0
 - Missing / non-finite FMS → 0
 """
 

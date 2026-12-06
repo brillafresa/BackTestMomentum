@@ -4,7 +4,7 @@ Harness: STRATEGY_DESCRIPTION.md §§3–5 trading-rule parity (doc is SSOT).
 Purpose
 -------
 Lock liquidation slices, Rescue (Priority-2 trend-exit LIQUIDATING only:
-FMS ≥ 1.5 → stop installment sells; then §3.B cuts — NOT Top20-gated;
+FMS ≥ 0.75 → stop installment sells; then §3.B cuts — NOT Top20-gated;
 Priority-3 force-liq never auto-rescues), trailing activation, and related
 doc/code edges with Mock OHLCV/FMS only.
 
@@ -134,7 +134,7 @@ def test_liquidation_size_mode_frozen_at_start_not_current_mark():
 
 
 def test_newly_force_liquidated_not_rescued_same_day():
-    """Priority-3 force-liquidate must not be undone by same-day FMS≥1.5 rescue."""
+    """Priority-3 force-liquidate must not be undone by same-day FMS≥0.75 rescue."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -161,7 +161,7 @@ def test_newly_force_liquidated_not_rescued_same_day():
 
 
 def test_priority3_force_liq_never_auto_rescued():
-    """Priority-3 LIQUIDATING stays selling even when FMS >= 1.5 next cycle."""
+    """Priority-3 LIQUIDATING stays selling even when FMS >= 0.75 next cycle."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -191,7 +191,7 @@ def test_priority3_force_liq_never_auto_rescued():
 
 
 def test_liquidating_below_exit_keeps_selling():
-    """FMS < 1.5 stays LIQUIDATING (installment sells continue)."""
+    """FMS < 0.75 stays LIQUIDATING (installment sells continue)."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -210,7 +210,7 @@ def test_liquidating_below_exit_keeps_selling():
         liquidation_start_total_val=500.0,
         liquidation_reason=LIQ_REASON_TREND_EXIT,
     )
-    fms = pd.DataFrame({"FMS": [0.9]}, index=["WEAK.KS"])
+    fms = pd.DataFrame({"FMS": [0.5]}, index=["WEAK.KS"])
     orders = engine.get_orders(
         day, {"WEAK.KS": pos}, fms, {"WEAK.KS": flat}, cash_balance=1e9
     )
@@ -219,7 +219,7 @@ def test_liquidating_below_exit_keeps_selling():
 
 
 def test_liquidating_hold_band_stops_sells_without_buy():
-    """1.5 ≤ FMS < 4.5 → ACCUM (stop sells) + §3.B tv=0 (no BUY)."""
+    """0.75 ≤ FMS < 4.5 → ACCUM (stop sells) + §3.B tv=0 (no BUY)."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -248,7 +248,7 @@ def test_liquidating_hold_band_stops_sells_without_buy():
 
 
 def test_rescue_not_gated_on_top20_or_slot():
-    """FMS ≥ 1.5 stops sells even when ACCUM slots are full (not Top20 admit)."""
+    """FMS ≥ 0.75 stops sells even when ACCUM slots are full (not Top20 admit)."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -278,7 +278,7 @@ def test_rescue_not_gated_on_top20_or_slot():
 
 
 def test_rescue_then_accum_budget_tiers():
-    """After FMS≥1.5 rescue, §3.B cuts size buys (5.0→300k, 9.0→500k)."""
+    """After FMS≥0.75 rescue, §3.B cuts size buys (5.0→300k, 9.0→500k)."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -318,7 +318,7 @@ def test_rescue_then_accum_budget_tiers():
 
 
 def test_rescue_ignores_tradeable_but_budget_respects_it():
-    """FMS≥1.5 + Tradeable=False → stop sells (ACCUM) but tv=0 (no BUY)."""
+    """FMS≥0.75 + Tradeable=False → stop sells (ACCUM) but tv=0 (no BUY)."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(

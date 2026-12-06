@@ -1,8 +1,10 @@
 
 import pandas as pd
 import numpy as np
-import re
-from typing import List, Optional
+from typing import Dict, Iterable, List, Optional, Tuple
+
+from src.data.policy_snapshot import load_krx_tracking_labels, load_us_leveraged_inverse_denylist
+from src.logic.universe_policy import is_leveraged_or_inverse_etf
 
 # v1.16.1: align with Momentum — KR/HK/JP need only the FMS minimum (63 bars);
 # US keeps ~200 bars because the SMA200 Finviz screen is mirrored locally.
@@ -16,65 +18,46 @@ class UniverseSimulator:
     US numeric gates mirror Momentum ``universe_utils`` local post-filter.
     """
 
-    def __init__(self, storage_manager=None):
+    def __init__(
+        self,
+        storage_manager=None,
+        tracking_labels: Optional[Dict[str, str]] = None,
+        denylist: Optional[Iterable[str]] = None,
+    ):
         self.storage = storage_manager
+        self.tracking_labels: Dict[str, str] = (
+            load_krx_tracking_labels() if tracking_labels is None else dict(tracking_labels)
+        )
+        self.denylist = (
+            load_us_leveraged_inverse_denylist()
+            if denylist is None
+            else frozenset(str(s).strip().upper() for s in denylist)
+        )
+        # Per-(ticker, name) memo: the daily loop re-checks ~12k symbols per session.
+        self._li_cache: Dict[Tuple[str, str], bool] = {}
 
     def is_leveraged_or_inverse(self, ticker: str, name: str = "") -> bool:
         """
-        Match Momentum ``is_leveraged_or_inverse_etf(ticker, name)``.
+        Momentum ``core.universe_policy.is_leveraged_or_inverse_etf`` verdict.
 
-        The 4-letter ``*X`` heuristic only fires when ``name`` contains
-        LEVERAGE / INVERSE / ULTRA — avoids false positives like FLEX / IMAX.
+        Pure function of (ticker, name, injected labels/denylist), so memoizing
+        per (ticker, name) does not change results. The legacy substring heuristic
+        was removed in v1.17.0 (it falsely excluded INVH, LEVI, GPRO, PROK, FLEX, IMAX).
         """
-        ticker_upper = str(ticker).upper().strip()
-        name_upper = str(name).upper().strip() if name else ""
-
-        leverage_keywords = [
-            "LEVERAGE",
-            "LEVERAGED",
-            "LEV",
-            "INVERSE",
-            "INV",
-            "SHORT",
-            "BEAR",
-            "ULTRA",
-            "PRO",
-            "BULL",
-        ]
-        numeric_leverage_pattern = r"\d+[Xx]"
-        known_leverage_patterns = [
-            "LLYX",
-            "SMST",
-            "GGLL",
-            "GOOX",
-            "TQQQ",
-            "SQQQ",
-            "SOXL",
-            "SOXS",
-            "UPRO",
-            "SPXU",
-            "UDOW",
-            "SDOW",
-        ]
-
-        if ticker_upper in known_leverage_patterns:
-            return True
-        if re.search(numeric_leverage_pattern, ticker_upper) or (
-            name_upper and re.search(numeric_leverage_pattern, name_upper)
-        ):
-            return True
-        for keyword in leverage_keywords:
-            if keyword in ticker_upper or (name_upper and keyword in name_upper):
-                return True
-        if len(ticker_upper) == 4 and ticker_upper.endswith("X"):
-            if ticker_upper[:3].isalpha() and ticker_upper[:3].isupper():
-                if name_upper and (
-                    "LEVERAGE" in name_upper
-                    or "INVERSE" in name_upper
-                    or "ULTRA" in name_upper
-                ):
-                    return True
-        return False
+        sym = str(ticker).strip()
+        name_s = "" if name is None else str(name).strip()
+        key = (sym, name_s)
+        cached = self._li_cache.get(key)
+        if cached is not None:
+            return cached
+        verdict = is_leveraged_or_inverse_etf(
+            sym,
+            name_s,
+            tracking_label=self.tracking_labels.get(sym),
+            denylist=self.denylist,
+        )
+        self._li_cache[key] = verdict
+        return verdict
 
     def get_valid_universe(self, date: pd.Timestamp, available_symbols: List[str]) -> List[str]:
         """

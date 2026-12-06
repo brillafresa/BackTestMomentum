@@ -1,0 +1,27 @@
+{
+  "momentum_version": "v5.2.1",
+  "momentum_commit": "228710fa5ff33dee86d5d2d6b7e95c310d9bd930",
+  "copy_rule": "git show <commit>:<momentum_path> byte-for-byte; never copy from the Momentum working tree",
+  "files": {
+    "src/logic/universe_policy.py": {
+      "momentum_path": "core/universe_policy.py",
+      "sha256": "8fa88ae7293ab29d17abcf5c104409f1b5ef6cb0b55c89ec01597ac8d81e9336",
+      "bytes": 11483
+    },
+    "policy_data/krx_etf_tracking_multiple.csv": {
+      "momentum_path": "policy_data/krx_etf_tracking_multiple.csv",
+      "sha256": "06a2e504306ec609de0f96664431310874ebdb548faf3f11f481d9fcdcd64c63",
+      "bytes": 80119
+    },
+    "universe/korean_universe.csv": {
+      "momentum_path": "korean_universe.csv",
+      "sha256": "863525d96b0b8d1e81b2482a4868a83dd84d514c6dbe89a84705cd7316a91f2c",
+      "bytes": 30213
+    },
+    "universe/hongkong_universe.csv": {
+      "momentum_path": "hongkong_universe.csv",
+      "sha256": "081529d771eb8db05a891e418785b5272f3b191a88e476bbd6182b83b003257f",
+      "bytes": 3364
+    }
+  }
+}

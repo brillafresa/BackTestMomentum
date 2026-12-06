@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.17.0] - 2026-12-06
+
+Sync from Momentum v5.2.1 (commit `228710f`; v5.2.0 policy `77e863d`). Strategy-visible changes: leveraged/inverse exclusion and trend-exit cut.
+
+### Changed
+- **Leveraged / inverse ETFs excluded** from US, KR and HK universes and new entries (Momentum `core/universe_policy.py`, byte-identical copy in `src/logic/universe_policy.py`). Evidence order: KRX `TrackingLabel`, HKEX L&I code ranges, US curated list (57 historical US L&I tickers plus v5.2.1 `CHAU`, `CWEB`, `SJB`), Korean keywords, fund-context name rules. Korean alphanumeric listings (`0112X0.KS`, `0102X0.KS`) and ordinary stocks are not excluded.
+- **Trend-exit cut** `StrategyEngine.FMS_CUT_EXIT`: 1.5 → **0.75** (Momentum `FMS_ACTION_CUT_EXIT`). Exit when FMS < 0.75; rescue when FMS ≥ 0.75. Budget cuts 7.5 / 4.5 unchanged.
+- **Korean universe mirrored** from Momentum: `universe/korean_universe.csv` now 933 rows (`Symbol,Name`), was 862 symbols.
+- **Legacy substring heuristic removed** from `UniverseSimulator.is_leveraged_or_inverse`. It falsely excluded ordinary stocks such as INVH, LEVI, GPRO, PROK, FLEX and IMAX.
+- `UniverseSimulator` and `SymbolLoader` take injectable `tracking_labels` / `denylist`. The verdict is memoized per (ticker, name); results are unchanged.
+
+### Added
+- `src/data/policy_snapshot.py`: loaders mirroring Momentum `universe_utils` (`load_krx_tracking_labels`, `load_us_leveraged_inverse_denylist`). Same names and fail-open behaviour; default paths resolve from the repository root, not the cwd.
+- `policy_data/` with `krx_etf_tracking_multiple.csv` and `SOURCE.json` (Momentum commit and sha256 per mirrored file). `us_leveraged_inverse_etfs.csv` is intentionally absent, as in Momentum.
+- `scripts/check_momentum_sync.py`: read-only comparison with the pinned Momentum commit (file hashes, exit and budget cuts, curated list). Exit 0 means in sync.
+- Harnesses: `tests/test_leveraged_inverse_policy.py`, `tests/test_policy_source_integrity.py`, `tests/test_trend_exit_cut_075.py`.
+
+### Impact
+- Results change versus v1.16.x. Leveraged/inverse names are blocked, including the previously unblocked `CHAU`, `CWEB`, `SJB`. 27 US L&I names that BackTest had bought in past runs are now blocked by the curated list. 29 US and 2 Korean ordinary names are newly allowed after false-positive removal. Trend exits now fire only at FMS < 0.75, so they are less frequent than with the old 1.5 cut.
+- New Korean listings (about 110) need data collection on the next `run_simulation.bat`.
+
 ## [v1.16.3] - 2026-12-06
 
 ### Added

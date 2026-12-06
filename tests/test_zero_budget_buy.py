@@ -79,7 +79,7 @@ def _accum(ticker: str, avg: float = 40_000.0) -> Position:
 
 
 def test_strategy_skips_buy_when_absolute_cut_puts_name_in_hold_band() -> None:
-    """Hold-band FMS (1.5 <= FMS < 4.5) must not emit a zero-budget BUY."""
+    """Hold-band FMS (0.75 <= FMS < 4.5) must not emit a zero-budget BUY."""
     px = 50_000.0
     held = [f"H{i}" for i in range(1, 10)]
     news = [f"N{i}" for i in range(1, 6)]
