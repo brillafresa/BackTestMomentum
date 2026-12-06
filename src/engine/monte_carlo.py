@@ -1,31 +1,64 @@
-
+import os
 import pandas as pd
 import random
 import logging
 from datetime import datetime
-from typing import List, Dict, Optional
+from typing import Any, List, Dict, Optional
 
 from src.engine.backtester import Backtester
 from src.engine.chart_export import export_run_charts
+from src.engine.run_registry import (
+    MANIFEST_NAME,
+    REGISTRY_NAME,
+    append_registry,
+    build_manifest,
+    write_manifest,
+)
 from src.data.storage import StorageManager
-from src.data.fetcher import DataFetcher
+from src.logic.run_period import (
+    CALENDAR_WEEKDAY,
+    RUN_MODE_FIXED,
+    RUN_MODE_RANDOM,
+    RUN_MODE_UNSPECIFIED,
+    RunPeriod,
+)
 from src.logic.sim_bounds import MIN_BACKTEST_START
+from src.metadata import APP_VERSION
 
 logger = logging.getLogger(__name__)
 
+RANDOM_CALENDAR_END = pd.Timestamp("2024-01-01")
+INITIAL_CAPITAL = 300_000_000
+
 
 class MonteCarloRunner:
-    def __init__(self, storage: StorageManager, master_list: List[str]):
+    def __init__(
+        self,
+        storage: StorageManager,
+        master_list: List[str],
+        benchmark_data: Optional[pd.DataFrame] = None,
+        fetch_benchmark: bool = True,
+        export_charts: bool = True,
+    ):
         self.storage = storage
         self.master_list = master_list
         self.results = []
-        
-        # Prepare Benchmark Data (VOO)
-        logger.info("Fetching Benchmark Data (VOO)...")
-        fetcher = DataFetcher()
-        self.voo_data = fetcher.fetch_history("VOO", period="10y") # Max history
+        self.export_charts = export_charts
+
+        # Benchmark (VOO): injected > fetched (production) > local cache (--no-fetch)
+        if benchmark_data is not None:
+            self.voo_data = benchmark_data
+        elif fetch_benchmark:
+            from src.data.fetcher import DataFetcher
+
+            logger.info("Fetching Benchmark Data (VOO)...")
+            self.voo_data = DataFetcher().fetch_history("VOO", period="10y")
+        else:
+            self.voo_data = storage.load_data("VOO")
+        if self.voo_data is None:
+            self.voo_data = pd.DataFrame()
         if self.voo_data.empty:
-            logger.warning("Failed to fetch VOO data. Benchmark comparison will be disabled.")
+            logger.warning("No VOO data. Benchmark comparison will be disabled.")
 
     @staticmethod
     def valid_start_dates(
@@ -33,14 +66,22 @@ class MonteCarloRunner:
         end: Optional[pd.Timestamp] = None,
     ) -> pd.DatetimeIndex:
         """Business-day starts at/after ``MIN_BACKTEST_START`` with room for ``days_per_sim``."""
-        end_ts = pd.Timestamp(end) if end is not None else pd.Timestamp("2024-01-01")
+        end_ts = pd.Timestamp(end) if end is not None else RANDOM_CALENDAR_END
         date_range = pd.bdate_range(start=MIN_BACKTEST_START, end=end_ts)
         if len(date_range) <= days_per_sim:
             return pd.DatetimeIndex([])
         return date_range[:-days_per_sim]
     
-    def run(self, n_simulations: int = 10, days_per_sim: int = 252, output_file: Optional[str] = None):
-        valid_starts = self.valid_start_dates(days_per_sim=days_per_sim)
+    def run(
+        self,
+        n_simulations: int = 10,
+        days_per_sim: int = 252,
+        output_file: Optional[str] = None,
+        calendar_end: Optional[pd.Timestamp] = None,
+        backtester_kwargs: Optional[Dict[str, Any]] = None,
+    ):
+        calendar_end = pd.Timestamp(calendar_end) if calendar_end is not None else RANDOM_CALENDAR_END
+        valid_starts = self.valid_start_dates(days_per_sim=days_per_sim, end=calendar_end)
         if len(valid_starts) == 0:
             logger.error(
                 "No valid start dates for simulation duration "
@@ -51,9 +92,7 @@ class MonteCarloRunner:
             return
 
         # Full calendar used only to step end_date by business days
-        date_range = pd.bdate_range(
-            start=MIN_BACKTEST_START, end=pd.Timestamp("2024-01-01")
-        )
+        date_range = pd.bdate_range(start=MIN_BACKTEST_START, end=calendar_end)
         
         simulation_id = datetime.now().strftime("%Y%m%d_%H%M%S")
 
@@ -71,16 +110,87 @@ class MonteCarloRunner:
                 start_date.date(),
                 end_date.date(),
             )
-            
-            bt = Backtester(start_date, end_date, initial_capital=300_000_000, 
-                          storage=self.storage, 
-                          benchmark_data=self.voo_data,
-                          simulation_id=simulation_id,
-                          run_id=i+1)
-            bt.set_master_list(self.master_list)
-            bt.run()
+            run_period = {
+                "run_mode": RUN_MODE_RANDOM,
+                "requested_start": None,
+                "requested_end": None,
+                "requested_days": days_per_sim,
+                "end_basis": "days",
+                "applied_start": start_date.strftime("%Y-%m-%d"),
+                "applied_end": end_date.strftime("%Y-%m-%d"),
+                "elapsed_days": days_per_sim,
+                "decision_days": days_per_sim + 1,
+                "calendar": CALENDAR_WEEKDAY,
+            }
+            self._run_one(
+                start_date,
+                end_date,
+                simulation_id=simulation_id,
+                run_id=i + 1,
+                run_meta={"run_mode": RUN_MODE_RANDOM, "run_period": run_period},
+                output_file=output_file,
+                backtester_kwargs=backtester_kwargs,
+            )
 
-            # End-of-turn chart PNGs/HTML for overnight dashboard review
+    def run_fixed(
+        self,
+        period: RunPeriod,
+        output_file: Optional[str] = None,
+        backtester_kwargs: Optional[Dict[str, Any]] = None,
+    ) -> Backtester:
+        """Single run over an already validated ``RunPeriod`` (see ``resolve_fixed_period``)."""
+        simulation_id = "fixed_" + datetime.now().strftime("%Y%m%d_%H%M%S")
+        logger.info("--- Fixed-date simulation : %s ---", period.summary_ko())
+        return self._run_one(
+            period.start,
+            period.end,
+            simulation_id=simulation_id,
+            run_id=1,
+            run_meta={"run_mode": RUN_MODE_FIXED, "run_period": period.to_meta()},
+            output_file=output_file,
+            backtester_kwargs=backtester_kwargs,
+        )
+
+    def _run_one(
+        self,
+        start_date: pd.Timestamp,
+        end_date: pd.Timestamp,
+        *,
+        simulation_id: str,
+        run_id: int,
+        run_meta: Dict[str, Any],
+        output_file: Optional[str],
+        backtester_kwargs: Optional[Dict[str, Any]],
+    ) -> Backtester:
+        bt = Backtester(
+            start_date,
+            end_date,
+            initial_capital=INITIAL_CAPITAL,
+            storage=self.storage,
+            benchmark_data=self.voo_data,
+            simulation_id=simulation_id,
+            run_id=run_id,
+            run_meta=run_meta,
+            **(backtester_kwargs or {}),
+        )
+        bt.set_master_list(self.master_list)
+
+        manifest_path = os.path.join(bt.snapshot_dir, simulation_id, f"run_{run_id}", MANIFEST_NAME)
+        write_manifest(
+            manifest_path,
+            build_manifest(
+                simulation_id,
+                run_id,
+                run_meta,
+                fms_meta=bt._fms_meta,
+                master_list_size=len(self.master_list),
+            ),
+        )
+
+        bt.run()
+
+        # End-of-turn chart PNGs/HTML for overnight dashboard review
+        if self.export_charts:
             try:
                 export_run_charts(
                     bt.history,
@@ -89,28 +199,51 @@ class MonteCarloRunner:
                         "start_date": bt.start_date.strftime("%Y-%m-%d"),
                         "end_date": bt.end_date.strftime("%Y-%m-%d"),
                         "simulation_id": simulation_id,
-                        "run_id": i + 1,
+                        "run_id": run_id,
                     },
                     log_dir=bt.log_dir,
                 )
             except Exception as e:
-                logger.error("Chart snapshot export failed for run %s: %s", i + 1, e)
+                logger.error("Chart snapshot export failed for run %s: %s", run_id, e)
+
+        metrics = self.collect_metrics(
+            bt.history, simulation_id, run_id, run_mode=run_meta.get("run_mode", RUN_MODE_UNSPECIFIED)
+        ) or {}
+
+        period_meta = run_meta.get("run_period") or {}
+        append_registry(
+            os.path.join(bt.log_dir, REGISTRY_NAME),
+            {
+                **period_meta,
+                **metrics,
+                "simulation_id": simulation_id,
+                "run_id": run_id,
+                "run_mode": run_meta.get("run_mode", RUN_MODE_UNSPECIFIED),
+                "app_version": APP_VERSION,
+                "entry_gate_id": bt._fms_meta.get("entry_gate_id", ""),
+                "finished_at": datetime.now().isoformat(timespec="seconds"),
+            },
+        )
+
+        # Incremental Save
+        if output_file:
+            try:
+                df_res = pd.DataFrame(self.results)
+                df_res.to_csv(output_file, index=True)
+                logger.info(f"Intermediate result saved to {output_file}")
+            except Exception as e:
+                logger.error(f"Failed to save intermediate result: {e}")
+        return bt
             
-            # Collect metrics with ID
-            self.collect_metrics(bt.history, simulation_id, i+1)
-            
-            # Incremental Save
-            if output_file:
-                try:
-                    df_res = pd.DataFrame(self.results)
-                    df_res.to_csv(output_file, index=True)
-                    logger.info(f"Intermediate result saved to {output_file}")
-                except Exception as e:
-                    logger.error(f"Failed to save intermediate result: {e}")
-            
-    def collect_metrics(self, history: List[Dict], simulation_id: str, run_id: int):
+    def collect_metrics(
+        self,
+        history: List[Dict],
+        simulation_id: str,
+        run_id: int,
+        run_mode: str = RUN_MODE_UNSPECIFIED,
+    ) -> Optional[Dict[str, Any]]:
         if not history:
-            return
+            return None
 
         df = pd.DataFrame(history).set_index('date')
         initial_equity = df['equity'].iloc[0]
@@ -147,7 +280,7 @@ class MonteCarloRunner:
         drawdown = (df['equity'] - roll_max) / roll_max
         max_dd = drawdown.min()
         
-        self.results.append({
+        row = {
             'start_date': df.index[0],
             'end_date': df.index[-1],
             'final_equity': final_equity,
@@ -156,8 +289,11 @@ class MonteCarloRunner:
             'cagr': cagr,
             'mdd': max_dd,
             'simulation_id': simulation_id,
-            'run_id': run_id
-        })
+            'run_id': run_id,
+            'run_mode': run_mode,
+        }
+        self.results.append(row)
+        return row
 
     def get_report(self) -> pd.DataFrame:
         return pd.DataFrame(self.results)

@@ -14,9 +14,11 @@ import time
 import plotly.express as px
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
-import subprocess
 import yfinance as yf
 
+from src.dashboard.run_controls import RUN_STARTED_AT_KEY, render_run_controls
+from src.engine.run_process import is_running, read_pid
+from src.logic.run_period import RUN_MODE_FIXED, RUN_MODE_RANDOM, RUN_MODE_UNSPECIFIED
 from src.metadata import APP_VERSION
 
 # Config
@@ -27,9 +29,9 @@ st.set_page_config(
 )
 
 LOG_FILE = str(_ROOT / "logs" / "simulation_state.json")
+PID_FILE = str(_ROOT / "logs" / "sim.pid")
 
-if 'process' not in st.session_state:
-    st.session_state.process = None
+_RUN_MODE_KO = {RUN_MODE_RANDOM: "랜덤 기간", RUN_MODE_FIXED: "지정 날짜", RUN_MODE_UNSPECIFIED: "미지정"}
 
 def load_data():
     if not os.path.exists(LOG_FILE):
@@ -64,49 +66,7 @@ def fetch_vix_data(start_date, end_date):
 # --- Sidebar CONTROLS ---
 with st.sidebar:
     st.header("🎮 제어판")
-    
-    # 1. Start Button (Simplified Label)
-    if st.button("🚀 시작"):
-        # 0. Force Kill existing simulations (Zombie processes)
-        # Check for 'src.main' in command line
-        try:
-             if sys.platform == "win32":
-                  # Windows: Use wmic to find python processes running src.main and kill them
-                  # This avoids killing the Streamlit server (which is also python) unless it matches
-                  os.system("wmic process where \"CommandLine like '%src.main%'\" call terminate > nul 2>&1")
-             else:
-                  # Linux/Mac
-                  os.system("pkill -f src.main")
-             
-             time.sleep(1) # Wait for cleanup
-        except Exception as e:
-             st.warning(f"기존 프로세스 정리 중 오류 (무시됨): {e}")
-
-        # Cross-platform execution
-        # Use -m src.main to ensure absolute imports work
-        cmd = [sys.executable, "-m", "src.main", "--full"]
-        try:
-            p = subprocess.Popen(cmd, cwd=str(_ROOT))
-            st.session_state.process = p
-            st.success(f"시뮬레이션 시작: {' '.join(cmd)}")
-        except Exception as e:
-            st.error(f"시뮬레이션 시작 실패: {e}")
-        
-    if st.session_state.process:
-        if st.session_state.process.poll() is None:
-            st.info("🟢 실행 중...")
-            if st.button("⏹ 중지"):
-               # Cross-platform kill
-               p = st.session_state.process
-               if sys.platform == "win32":
-                   subprocess.run(f"taskkill /F /PID {p.pid} /T", shell=True)
-               else:
-                   p.terminate() # Linux/Unix
-               
-               st.session_state.process = None
-               st.warning("중지됨.")
-        else:
-            st.info("🔴 대기 중")
+    render_run_controls(root=str(_ROOT), pid_file=PID_FILE)
     
     st.markdown("---")
     
@@ -128,6 +88,18 @@ with st.sidebar:
 st.subheader(f"🚀 모멘텀 전략 실시간 대시보드 {APP_VERSION}")
 
 data = load_data()
+
+# Stale guard: after a start click, ignore a state file older than the click.
+_started_at = st.session_state.get(RUN_STARTED_AT_KEY)
+if data and _started_at and os.path.getmtime(LOG_FILE) < _started_at:
+    if is_running(read_pid(PID_FILE)):
+        st.info("새 실행 대기 중... (이전 실행 결과는 표시하지 않습니다)")
+        time.sleep(refresh_rate)
+        st.rerun()
+    st.warning(
+        "새 실행이 상태 파일을 쓰기 전에 종료되었습니다. 터미널 로그를 확인하세요. "
+        "아래는 이전 실행 결과입니다."
+    )
 
 if not data:
     st.warning("시뮬레이션 대기 중... (로그 파일 없음)")
@@ -157,6 +129,22 @@ m1.metric("날짜", current_date)
 m2.metric("총 자산", f"₩{equity:,.0f}", f"{total_return:.2f}%")
 m3.metric("현금", f"₩{cash:,.0f}")
 m4.metric("보유 종목", f"{pos_count} 개")
+
+_mode = metadata.get("run_mode")
+_period = metadata.get("run_period") or {}
+if _mode is None:
+    st.caption("실행 모드: 기록 없음 (v1.18.0 이전 실행)")
+else:
+    _text = (
+        f"실행 모드: **{_RUN_MODE_KO.get(_mode, _mode)}** · 적용 기간 "
+        f"{_period.get('applied_start', metadata.get('start_date'))} ~ "
+        f"{_period.get('applied_end', metadata.get('end_date'))}"
+    )
+    if _period.get("decision_days"):
+        _text += f" (시작일 포함 {_period['decision_days']} 의사결정일)"
+    if _period.get("snap_reason"):
+        _text += f" · 요청 시작 {_period.get('requested_start')} ({_period['snap_reason']})"
+    st.caption(_text)
 
 # --- CHARTS ---
 # End-of-run PNG/HTML copies are also written by the engine to

@@ -1,6 +1,6 @@
 # Event-Driven Momentum Backtesting System
 
-![Version](https://img.shields.io/badge/version-v1.17.0-blue)
+![Version](https://img.shields.io/badge/version-v1.18.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-green)
 
 A sophisticated backtesting system simulating a "Daily Installment Buying & Selling" strategy using Monte Carlo methods.
@@ -79,13 +79,24 @@ This system backtests a momentum “daily installment” style strategy. **Highl
     ```
     (Report: `logs/simulation_report_full.csv` with VOO comparison)
 
-**3. Real-time Dashboard**
+**3. Fixed-Date Run** (one run over a chosen period)
+    ```cmd
+    python -m src.main --start-date 2021-03-04 --days 252 --no-fetch
+    python -m src.main --start-date 2021-03-04 --end-date 2022-01-03
+    ```
+    *   `--days N` = N business days after the start (default 252, same as random runs). `--end-date` and `--days` are mutually exclusive.
+    *   Calendar is weekday-only: a weekend start moves to the next Monday, a weekend end to the previous Friday. Weekday holidays are not moved.
+    *   The period must lie within the local data of VOO and 102110.KS and start on or after `MIN_BACKTEST_START` (~2017-08-24). Invalid periods exit with code 2 and a Korean message before any heavy data collection.
+    *   `--no-fetch` reuses only the local Parquet cache left by earlier runs, without downloading (reproducible; missing symbols are skipped). Without it, missing data is fetched first. The dashboard checkbox defaults to off (fetch).
+    *   Report: `logs/simulation_report_fixed.csv`. Every run (random or fixed) also writes `logs/snapshots/<sim>/run_<N>/run_manifest.json` and appends a row to `logs/run_registry.csv`.
+
+**4. Real-time Dashboard**
     Visualizes simulation progress, equity curve, and daily events in real-time.
     ```cmd
     .\run_dashboard.bat
     ```
     *   **Features**:
-        *   **Control**: Start/Stop simulation directly from UI.
+        *   **Control**: Start/Stop simulation directly from UI. Mode: random (previous `--full`) or fixed date, with a preview of the applied period; the start button is disabled for invalid input. Stop only ends the process recorded in `logs/sim.pid`.
         *   **Monitor**: Real-time Equity/Cash/Holdings updates.
         *   **Logs**: View daily buy/sell/stop-loss events.
         *   **Auto-Refresh**: Configurable refresh rate.

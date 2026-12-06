@@ -96,6 +96,15 @@ python -m pytest tests/test_entry_gate.py tests/test_strategy_entry_gate.py -q
 
 # Targeted: liquidation pace (500k / 1/10) + full-exit lifecycle
 python -m pytest tests/test_strategy_doc_parity.py tests/test_backtest_validity.py -q
+
+# Targeted: fixed-date run (v1.18.0) — period rules, CLI args, manifest/registry, dashboard AppTest, mock E2E
+python -m pytest tests/test_run_period.py tests/test_run_cli_args.py tests/test_run_manifest.py tests/test_dashboard_run_controls.py tests/test_fixed_date_smoke.py -q
+
+# Targeted: full dashboard app.py renders from a mock run (AppTest; imports, run controls, run-mode caption; no network)
+python -m pytest tests/test_dashboard_app_smoke.py -q
+
+# Targeted: harness never writes production logs/ (conftest cwd isolation + Backtester log_dir)
+python -m pytest tests/test_harness_log_isolation.py -q
 ```
 
 ## 6. Definition of Done
@@ -114,5 +123,7 @@ A PR or local change touching business logic is done only when:
 | Dashboard | `src/dashboard/app.py`, `run_dashboard.bat` | Mock fixtures / harness helpers |
 | Logic/engine | `src/logic/*`, `src/engine/*` | Hard-wired `DataFetcher`; inject storage/FX in tests |
 | Isolation | `tests/`, `tests/harness/`, `scripts/setup_mock_universe.py`, `scripts/run_harness_smoke.py` | Live yfinance |
+
+**Output isolation (v1.18.0):** harness runs must never write the repository `logs/` (the dashboard reads `logs/simulation_state.json`). `tests/conftest.py` runs every pytest from its own `tmp_path`; scripts pass `Backtester(log_dir=...)` (smoke → `tests/fixtures/logs/`). Guard: `tests/test_harness_log_isolation.py`.
 
 There is **no** `run_scan_batch.py` in this repo. Full harness inventory (what each pytest protects): **`DEVELOPMENT.md`**. Live axes checklist: **`docs/PRODUCTION_BASELINE.md`**.

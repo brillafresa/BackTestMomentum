@@ -4,6 +4,32 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.18.0] - 2026-12-06
+
+Fixed-date backtest in the CLI and dashboard. No strategy change; random runs keep their previous behaviour.
+
+### Added
+- **Fixed-date run**: `python -m src.main --start-date YYYY-MM-DD [--days N | --end-date YYYY-MM-DD] [--no-fetch]`. Default length 252 business days after the start. One run; report `logs/simulation_report_fixed.csv`; simulation id `fixed_<timestamp>`.
+- `src/logic/run_period.py`: weekday calendar (weekend start → next Monday, weekend end → previous Friday; weekday holidays unchanged), validation against `MIN_BACKTEST_START`, the 200-session warm-up and the local data window of VOO and 102110.KS. Invalid periods raise `RunPeriodError`; the CLI prints a Korean message and exits with code 2 before heavy data collection.
+- `--no-fetch`: reuses only the local Parquet cache left by earlier runs, including the VOO benchmark (missing symbols are skipped and counted). Dashboard checkbox "이전 실행에서 남은 로컬 캐시 재사용 (--no-fetch)" defaults to off, so the default run fetches missing data.
+- Run metadata: `simulation_state.json` metadata has `run_mode` (`random` / `fixed_date` / `unspecified`) and `run_period` (requested and applied dates, decision days, snap reason). History rows carry `run_mode` and the applied start/end.
+- `src/engine/run_registry.py`: `run_manifest.json` per run (written before the loop, so it exists even without event snapshots) and cumulative `logs/run_registry.csv` for comparing random and fixed runs. Report CSVs gain a `run_mode` column.
+- Dashboard (`src/dashboard/run_controls.py`): random / fixed-date mode, live preview of the applied period, start button disabled on invalid input, "stop the running run and start" confirmation.
+- Harnesses: `test_run_period`, `test_run_cli_args`, `test_run_manifest`, `test_dashboard_run_controls` (Streamlit AppTest), `test_fixed_date_smoke`.
+
+### Fixed
+- Dashboard start/stop no longer relies on `wmic` (not available on current Windows, so the old cleanup silently did nothing). `src/engine/run_process.py` uses the PID file `logs/sim.pid` and stops only that process tree.
+- Dashboard ignores a `simulation_state.json` older than the latest start click ("새 실행 대기 중"), so a new run does not show the previous run's results.
+- **Harness/production log separation**: pytest runs that built a `Backtester` from the repo root overwrote production `logs/simulation_state.json` (the dashboard then showed mock results). `tests/conftest.py` now runs every test from its own `tmp_path`; `Backtester` takes an injectable `log_dir` (default `logs`, unchanged), used by `scripts/run_harness_smoke.py` instead of patching attributes after construction. Guard: `tests/test_harness_log_isolation.py`.
+
+### Removed
+- `SymbolLoader.load_csv_symbols` (unused since v1.17.0 switched the master list to policy-filtered frames). `SymbolLoader` messages now go through `logging` instead of `print`. Unused imports dropped (`numpy` in `src/logic/universe.py`, typing names in `scripts/check_momentum_sync.py`).
+
+### Verification (harnesses built on 2026-12-06 and how they were checked)
+- **Quant / FMS logic (v1.17.0)**: `test_leveraged_inverse_policy` (curated US L&I incl. CHAU/CWEB/SJB blocked; KRX `TrackingLabel`; HK code ranges; Korean keywords; ordinary names INVH/LEVI/GPRO pass), `test_policy_source_integrity` (byte/sha256 pins vs Momentum `228710f`), `test_trend_exit_cut_075` (exit at FMS < 0.75, rescue at ≥ 0.75, budget cuts 7.5/4.5 unchanged). Read-only `scripts/check_momentum_sync.py` reports in sync.
+- **Run period (v1.18.0)**: `test_run_period` (weekend snap, 252 days → 253 decision days, every `RunPeriodError` code), `test_run_cli_args` (old modes unchanged; invalid combos and periods exit 2 before data collection), `test_run_manifest`, `test_dashboard_run_controls` (Streamlit AppTest: preview, error, disabled start; PID helpers), `test_fixed_date_smoke` (mock E2E: history ends on the applied end; `run_mode` random / fixed_date / unspecified), `test_harness_log_isolation`, `test_dashboard_app_smoke` (whole `app.py` rendered by AppTest from a mock run; no network).
+- Feature harnesses were written before implementation and confirmed failing first; final state: full pytest 278 passed, harness smoke pass, CLI error path exit 2 on real data, dashboard default / preview / error states checked in a browser.
+
 ## [v1.17.0] - 2026-12-06
 
 Sync from Momentum v5.2.1 (commit `228710f`; v5.2.0 policy `77e863d`). Strategy-visible changes: leveraged/inverse exclusion and trend-exit cut.

@@ -1,10 +1,13 @@
 
+import logging
 import os
 import pandas as pd
 from typing import Dict, Iterable, List, Optional, Set
 
 from src.data.policy_snapshot import load_krx_tracking_labels, load_us_leveraged_inverse_denylist
 from src.logic.universe_policy import filter_leveraged_or_inverse
+
+logger = logging.getLogger(__name__)
 
 UNIVERSE_FILES = (
     "universe/screened_universe.csv",
@@ -41,19 +44,6 @@ class SymbolLoader:
         # Symbols removed by the policy in the last ``get_master_list`` call.
         self.excluded: List[str] = []
 
-    def load_csv_symbols(self, filename: str, column: str = "Symbol") -> Set[str]:
-        path = os.path.join(self.base_path, filename)
-        if not os.path.exists(path):
-            return set()
-        
-        try:
-            df = pd.read_csv(path)
-            if column in df.columns:
-                return set(df[column].astype(str).tolist())
-        except Exception as e:
-            print(f"Error loading {path}: {e}")
-        return set()
-
     def _load_universe_frame(self, filename: str) -> Optional[pd.DataFrame]:
         path = os.path.join(self.base_path, filename)
         if not os.path.exists(path):
@@ -61,7 +51,7 @@ class SymbolLoader:
         try:
             return pd.read_csv(path, dtype=str)
         except Exception as e:
-            print(f"Error loading {path}: {e}")
+            logger.error("Error loading %s: %s", path, e)
             return None
 
     def get_master_list(self) -> List[str]:
@@ -88,5 +78,5 @@ class SymbolLoader:
             self.excluded.extend(excluded)
             symbols.update(kept["Symbol"].astype(str).str.strip().tolist())
         if self.excluded:
-            print(f"[policy] leveraged/inverse excluded from master list: {len(self.excluded)}")
+            logger.info("[policy] leveraged/inverse excluded from master list: %s", len(self.excluded))
         return sorted(symbols)

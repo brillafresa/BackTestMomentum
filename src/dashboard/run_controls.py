@@ -1,0 +1,186 @@
+"""
+Dashboard sidebar run controls (v1.18.0): random vs fixed-date mode.
+
+Fixed-date inputs are pre-validated with the same ``resolve_fixed_period`` the
+CLI uses, so the preview here matches what ``src.main`` will run. The start
+button is disabled while the input is invalid. Process control uses the PID
+file written at launch (``logs/sim.pid``) instead of ``wmic``.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import os
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from typing import Optional
+
+import pandas as pd
+import streamlit as st
+
+from src.dashboard.run_config import build_run_command
+from src.data.storage import StorageManager
+from src.engine.run_process import is_running, read_pid, terminate, write_pid
+from src.logic.run_period import (
+    DEFAULT_FIXED_DAYS,
+    DEFAULT_WARMUP_SESSIONS,
+    DataBounds,
+    RunPeriod,
+    RunPeriodError,
+    get_data_bounds,
+    resolve_fixed_period,
+)
+from src.logic.sim_bounds import MIN_BACKTEST_START
+
+MODE_RANDOM_LABEL = "랜덤 기간 (기존)"
+MODE_FIXED_LABEL = "지정 날짜 실행"
+END_BASIS_DAYS_LABEL = "기간 (영업일 수)"
+END_BASIS_DATE_LABEL = "종료일"
+DEFAULT_FIXED_START = dt.date(2021, 3, 4)
+
+RUN_STARTED_AT_KEY = "run_started_at"
+
+
+@dataclass(frozen=True)
+class RunInputEvaluation:
+    ok: bool
+    period: Optional[RunPeriod] = None
+    error_code: Optional[str] = None
+    message: str = ""
+
+
+def evaluate_run_inputs(
+    mode: str,
+    *,
+    start=None,
+    end_basis: str = "days",
+    days: Optional[int] = None,
+    end=None,
+    bounds: Optional[DataBounds] = None,
+) -> RunInputEvaluation:
+    if mode == "random":
+        return RunInputEvaluation(ok=True)
+    try:
+        period = resolve_fixed_period(
+            start,
+            end=end if end_basis == "end_date" else None,
+            n_days=days if end_basis == "days" else None,
+            bounds=bounds,
+        )
+    except RunPeriodError as e:
+        return RunInputEvaluation(ok=False, error_code=e.code, message=e.message)
+    return RunInputEvaluation(ok=True, period=period)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _load_bounds(data_dir: str) -> Optional[DataBounds]:
+    return get_data_bounds(StorageManager(data_dir=data_dir))
+
+
+def _clamp(value: dt.date, lo: dt.date, hi: dt.date) -> dt.date:
+    return min(max(value, lo), hi)
+
+
+def render_run_controls(
+    *,
+    root: str,
+    data_dir: Optional[str] = None,
+    pid_file: Optional[str] = None,
+) -> None:
+    data_dir = data_dir or os.path.join(root, "data")
+    pid_file = pid_file or os.path.join(root, "logs", "sim.pid")
+
+    mode_label = st.radio("실행 모드", [MODE_RANDOM_LABEL, MODE_FIXED_LABEL], key="run_mode")
+    mode = "fixed" if mode_label == MODE_FIXED_LABEL else "random"
+
+    ev = RunInputEvaluation(ok=True)
+    cmd_kwargs = {}
+    if mode == "random":
+        st.caption("기존과 동일: 랜덤 시작일 1000회 × 252일 (`--full`)")
+    else:
+        bounds = _load_bounds(data_dir)
+        if bounds is None:
+            ev = evaluate_run_inputs("fixed", start=DEFAULT_FIXED_START, days=DEFAULT_FIXED_DAYS, bounds=None)
+        else:
+            warmup_ready = pd.bdate_range(bounds.first, periods=DEFAULT_WARMUP_SESSIONS + 1)[-1]
+            lo = max(MIN_BACKTEST_START, warmup_ready).date()
+            hi = bounds.last.date()
+            st.caption(f"선택 가능 범위: {lo} ~ {hi} (기준 {', '.join(bounds.tickers)})")
+            start = st.date_input(
+                "시작일",
+                value=_clamp(DEFAULT_FIXED_START, lo, hi),
+                min_value=lo,
+                max_value=hi,
+                key="run_start_date",
+            )
+            basis_label = st.radio(
+                "종료 기준",
+                [END_BASIS_DAYS_LABEL, END_BASIS_DATE_LABEL],
+                horizontal=True,
+                key="run_end_basis",
+            )
+            no_fetch = st.checkbox(
+                "이전 실행에서 남은 로컬 캐시 재사용 (--no-fetch)",
+                value=False,
+                key="run_no_fetch",
+                help="체크하면 새로 다운로드하지 않고 data/에 이미 있는 캐시만 사용합니다. "
+                "체크하지 않으면(기본) 실행 전에 부족한 데이터를 받아옵니다.",
+            )
+            if basis_label == END_BASIS_DAYS_LABEL:
+                days = int(
+                    st.number_input(
+                        "기간 (시작일 이후 영업일 수)",
+                        min_value=1,
+                        value=DEFAULT_FIXED_DAYS,
+                        step=1,
+                        key="run_days",
+                    )
+                )
+                ev = evaluate_run_inputs("fixed", start=start, end_basis="days", days=days, bounds=bounds)
+                cmd_kwargs = {"days": days}
+            else:
+                end = st.date_input(
+                    "종료일",
+                    value=_clamp(start + dt.timedelta(days=365), lo, hi),
+                    min_value=lo,
+                    max_value=hi,
+                    key="run_end_date",
+                )
+                ev = evaluate_run_inputs("fixed", start=start, end_basis="end_date", end=end, bounds=bounds)
+                cmd_kwargs = {"end_date": f"{end:%Y-%m-%d}"}
+            cmd_kwargs.update(start_date=f"{start:%Y-%m-%d}", no_fetch=no_fetch)
+
+        if ev.ok and ev.period is not None:
+            st.success(ev.period.summary_ko())
+        else:
+            st.error(ev.message)
+
+    pid = read_pid(pid_file)
+    running = is_running(pid)
+    replace = False
+    if running:
+        st.info(f"🟢 실행 중 (PID {pid})")
+        replace = st.checkbox("기존 실행을 종료하고 새로 시작", value=False, key="run_replace")
+        if st.button("⏹ 중지", key="run_stop"):
+            terminate(pid)
+            st.warning(f"중지됨 (PID {pid}).")
+            running = False
+    else:
+        st.info("🔴 대기 중")
+    st.caption("중지/재시작은 `logs/sim.pid`에 기록된 프로세스만 종료합니다.")
+
+    disabled = (not ev.ok) or (running and not replace)
+    if st.button("🚀 시작", key="run_start", disabled=disabled):
+        if running:
+            terminate(pid)
+            time.sleep(1)
+        cmd = build_run_command(sys.executable, mode, **cmd_kwargs)
+        try:
+            p = subprocess.Popen(cmd, cwd=root)
+            write_pid(pid_file, p.pid)
+            st.session_state[RUN_STARTED_AT_KEY] = time.time()
+            st.success(f"시뮬레이션 시작: {' '.join(cmd[1:])}")
+        except Exception as e:
+            st.error(f"시뮬레이션 시작 실패: {e}")

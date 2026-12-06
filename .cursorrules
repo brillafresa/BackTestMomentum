@@ -25,6 +25,8 @@ This is an Event-Driven Backtesting System for a momentum strategy. It uses Pyth
 - **Leveraged/inverse policy (v1.17.0)**: Momentum v5.2.1 (commit `228710f`) mirror. `src/logic/universe_policy.py` must stay byte-identical to Momentum; BackTest-only L&I tickers are forbidden (change Momentum first). Harnesses `tests/test_leveraged_inverse_policy.py`, `tests/test_policy_source_integrity.py`; read-only sync check `python scripts/check_momentum_sync.py`.
 - **Rescue (v1.15.5; cut 0.75 since v1.17.0)**: P2 `trend_exit` LIQUIDATING only stops sells on **FMS ≥ 0.75** (excl. `newly_liquidating` / P3 `force_liquidity`); then §3.B cuts; harness `tests/test_strategy_doc_parity.py`.
 - **Universe min history (v1.16.1)**: KR/HK/JP (`.KS/.KQ/.HK/.T`) eligible at ≥63 bars (FMS minimum, Momentum parity); US keeps 200 bars (SMA200 screen). `korean_universe.csv` mirrors Momentum. Harness `tests/test_universe_min_bars.py`.
+- **Fixed-date run (v1.18.0)**: `src/logic/run_period.py` is the single validator for CLI and dashboard. Calendar `weekday` only (weekend start → next Mon, weekend end → previous Fri; weekday holidays not snapped). `--days N` = N business days after start (default 252 → 253 decision days incl. start). Bounds: ≥ `MIN_BACKTEST_START`, 200-session warm-up, within VOO ∩ 102110.KS local data. Invalid → `RunPeriodError`, CLI exit 2 before heavy fetch. Metadata `run_mode` = `random` / `fixed_date` / `unspecified`; `run_manifest.json` per run + `logs/run_registry.csv`. Dashboard process control via `logs/sim.pid` (`src/engine/run_process.py`; no `wmic`). Harnesses `test_run_period`, `test_run_cli_args`, `test_run_manifest`, `test_dashboard_run_controls`, `test_fixed_date_smoke`.
+- **Harness output isolation (v1.18.0)**: tests never write repo `logs/` — `tests/conftest.py` chdirs each test to `tmp_path`; scripts inject `Backtester(log_dir=...)`. Harness `test_harness_log_isolation`.
 - **Version**: `src/metadata.py` (`APP_VERSION`). Keep README badge and CHANGELOG in sync when bumping. Human-oriented workflow notes: `DEVELOPMENT.md` (do not duplicate long rules text here vs README—this file wins for AI; **`HARNESS_RULES.md` overrides when verification policy conflicts**).
 
 # Coding Standards
@@ -40,3 +42,4 @@ This is an Event-Driven Backtesting System for a momentum strategy. It uses Pyth
 - Harness smoke: `python scripts/run_harness_smoke.py`
 - Isolation tests: `python -m pytest tests/ -q`
 - Run (production): `.\run_simulation.bat`
+- Fixed-date run: `python -m src.main --start-date 2021-03-04 --days 252 --no-fetch` (or `--end-date YYYY-MM-DD`)

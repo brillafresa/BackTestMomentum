@@ -2,7 +2,8 @@
 
 Use the repository issue tracker for concrete tasks. This file is only a signpost so newcomers know where work is tracked.
 
-- No in-repo checklist is maintained here; see **CHANGELOG.md** for shipped work (latest: **v1.17.0** — Momentum v5.2.1 L&I policy mirror, exit cut 0.75).
+- No in-repo checklist is maintained here; see **CHANGELOG.md** for shipped work (latest: **v1.18.0** — fixed-date backtest in CLI and dashboard).
+- v1.18.0 harness quick-check: `pytest tests/test_run_period.py tests/test_run_cli_args.py tests/test_run_manifest.py tests/test_dashboard_run_controls.py tests/test_fixed_date_smoke.py tests/test_harness_log_isolation.py tests/test_dashboard_app_smoke.py -q`
 - v1.17.0 harness quick-check: `pytest tests/test_leveraged_inverse_policy.py tests/test_policy_source_integrity.py tests/test_trend_exit_cut_075.py -q`; sync: `python scripts/check_momentum_sync.py`
 - Live vs lab axes: **docs/PRODUCTION_BASELINE.md**.
 - Verification policy: **HARNESS_RULES.md** (SSOT); AI project rules: **`.cursorrules`**; harness map: **DEVELOPMENT.md**.
@@ -17,6 +18,7 @@ Use the repository issue tracker for concrete tasks. This file is only a signpos
 
 | Version | Logic | Harness | How verified |
 |---------|-------|---------|--------------|
+| v1.18.0 | Fixed-date run (weekday snap, data bounds, exit 2), run_mode metadata, manifest/registry, dashboard mode + PID control | `test_run_period`, `test_run_cli_args`, `test_run_manifest`, `test_dashboard_run_controls`, `test_fixed_date_smoke` | 252 days → 253 decision days; weekend → Mon/Fri; out-of-range disables start; mock run ends on applied end |
 | v1.17.0 | Momentum v5.2.1 L&I policy mirror (exclude L&I in US/KR/HK); exit cut FMS&lt;0.75 (was 1.5) | `test_leveraged_inverse_policy`, `test_policy_source_integrity`, `test_trend_exit_cut_075` | 57 L&I curated; CHAU/CWEB/SJB blocked; INVH/LEVI/… pass; sha pins match Momentum 228710f |
 | v1.16.0 | ACCUM 500k/300k; liq 500k / 1/10; gate_none; trail full-exit frees slot | `test_accum_budget_tiers`, `test_strategy_doc_parity`, `test_entry_gate`, `test_strategy_entry_gate`, `test_backtest_validity` | cut amounts; 100/10 qty; production admits high vol; hard-stop deletes; trail frees NEW |
 | v1.15.6 | End-of-run growth+portfolio chart snapshots | `test_chart_export` | HTML under chart_snapshots; empty history noop |

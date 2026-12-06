@@ -38,6 +38,11 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 | FMS panel coverage / sim floor | No coverage eject; MC ≥ `MIN_BACKTEST_START` | `pytest tests/test_fms_panel_coverage.py -q` |
 | End-of-run chart snapshots | growth + portfolio HTML/PNG under `logs/chart_snapshots/` | `pytest tests/test_chart_export.py -q` |
 | E2E smoke (mock) | Mini backtest without API | `scripts/setup_mock_universe.py` then `scripts/run_harness_smoke.py` |
+| Fixed-date run | Weekend snap, data/warm-up bounds, CLI exit 2, `run_mode` metadata, manifest + registry, dashboard preview/disabled start, PID helpers | `pytest tests/test_run_period.py tests/test_run_cli_args.py tests/test_run_manifest.py tests/test_dashboard_run_controls.py tests/test_fixed_date_smoke.py -q` |
+| Dashboard app smoke | Whole `app.py` renders from mock state (imports, run controls, run-mode caption); no network | `pytest tests/test_dashboard_app_smoke.py -q` |
+| Harness output isolation | Tests never write repo `logs/` (conftest `tmp_path` cwd; `Backtester(log_dir=...)`) | `pytest tests/test_harness_log_isolation.py -q` |
+
+**2026-12-06 (v1.18.0):** Fixed-date backtest (`python -m src.main --start-date ... [--days N | --end-date ...] [--no-fetch]`) and dashboard mode selector with period preview. Weekday calendar (weekends only snap). Every run writes `run_manifest.json` and a `logs/run_registry.csv` row. Dashboard process control uses `logs/sim.pid` instead of `wmic`. No strategy change.
 
 **2026-12-06 (v1.17.0):** Momentum v5.2.1 sync. Leveraged/inverse ETFs excluded from US/KR/HK (`core/universe_policy.py` byte mirror, `policy_data/SOURCE.json` pins commit `228710f` and sha256). Legacy substring heuristic removed (it had excluded INVH, LEVI, GPRO, PROK, FLEX, IMAX). Korean universe mirrored (933 symbols). Trend exit cut 1.5 → 0.75. Harnesses: `test_leveraged_inverse_policy`, `test_policy_source_integrity`, `test_trend_exit_cut_075`. Sync check: `python scripts/check_momentum_sync.py`.
 

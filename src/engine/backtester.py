@@ -19,6 +19,7 @@ from src.logic.entry_gate import EntryGateConfig
 from src.data.storage import StorageManager
 from src.data.fx_loader import load_fx_for_fms
 from src.logic.sim_bounds import MIN_BACKTEST_START
+from src.logic.run_period import RUN_MODE_UNSPECIFIED
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +41,9 @@ class Backtester:
                  fms_session_id: Optional[str] = None,
                  fms_formula_id: Optional[str] = None,
                  entry_gate: Optional[EntryGateConfig] = None,
-                 write_snapshots: bool = True):
+                 write_snapshots: bool = True,
+                 run_meta: Optional[Dict] = None,
+                 log_dir: str = "logs"):
         
         start_ts = pd.Timestamp(start_date)
         end_ts = pd.Timestamp(end_date)
@@ -70,6 +73,8 @@ class Backtester:
             entry_gate if entry_gate is not None else EntryGateConfig.production()
         )
         self.write_snapshots_enabled = bool(write_snapshots)
+        # Run mode / requested+applied period (v1.18.0): "random", "fixed_date", or "unspecified".
+        self.run_meta: Dict = dict(run_meta) if run_meta else {"run_mode": RUN_MODE_UNSPECIFIED}
         self._fms_meta = {
             **fingerprint_metadata(
                 fms_params,
@@ -101,7 +106,7 @@ class Backtester:
         self.master_list = [] 
         
         # Dashboard Support
-        self.log_dir = "logs"
+        self.log_dir = log_dir
         self.snapshot_dir = os.path.join(self.log_dir, "snapshots")
         
         os.makedirs(self.log_dir, exist_ok=True)
@@ -568,6 +573,9 @@ class Backtester:
             'holdings': holdings_list,
             'events': self.daily_events.copy(),
             **self._fms_meta,
+            'run_mode': self.run_meta.get("run_mode", RUN_MODE_UNSPECIFIED),
+            'run_applied_start': self.start_date.strftime('%Y-%m-%d'),
+            'run_applied_end': self.end_date.strftime('%Y-%m-%d'),
         })
         
         if self.benchmark_data is not None and not self.benchmark_data.empty:
@@ -594,6 +602,8 @@ class Backtester:
                 "simulation_id": self.simulation_id,
                 "run_id": self.run_id,
                 **self._fms_meta,
+                "run_mode": self.run_meta.get("run_mode", RUN_MODE_UNSPECIFIED),
+                "run_period": self.run_meta.get("run_period"),
             },
             "current_date": current_date.strftime('%Y-%m-%d'),
             "history": self.history

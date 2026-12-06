@@ -10,12 +10,17 @@ Typical contents after a run:
 | `snapshots/<simulation_id>/run_*/snapshot_*.json` | Optional per-day event dumps (FMS `scorer_fingerprint` / `production_fingerprint`) |
 | `chart_snapshots/<simulation_id>/run_*/growth.png` (+ `.html`) | **End-of-run** growth curve (Base 100 log) for overnight review |
 | `chart_snapshots/<simulation_id>/run_*/portfolio.png` (+ `.html`) | **End-of-run** portfolio stacked area; HTML always written, PNG needs `kaleido` |
-| `simulation_report_dry.csv` / `simulation_report_full.csv` | Monte Carlo CSV outputs (when enabled) |
+| `simulation_report_dry.csv` / `simulation_report_full.csv` / `simulation_report_fixed.csv` | Monte Carlo / fixed-date CSV outputs (with `run_mode` column since v1.18.0) |
+| `snapshots/<simulation_id>/run_*/run_manifest.json` | Per-run manifest written before the loop: `run_mode`, requested / applied period, app version, fingerprints (v1.18.0) |
+| `run_registry.csv` | One row per finished run (random and fixed) for A/B comparison across sessions (v1.18.0) |
+| `sim.pid` | PID of the running `src.main`; the dashboard uses it to stop only that process (v1.18.0) |
 | `fms_lab/` | FMS / EQ lab (**local only**). Keep baselines, coverage/FX reports, hypotheses, and `RETROSPECTIVE.md` / `gate_c_summary.json`. Purge bulky `candidates/`, caches, and Gate BT dumps after the session closes (`docs/FMS_CALIBRATION.md` §7). Live vs lab: `docs/PRODUCTION_BASELINE.md`. |
 | `observe_*/` | Ad-hoc observation BTs (local only) |
 | `archive/<fingerprint>/` | Obsolete BT artifacts moved by `scripts/purge_obsolete_backtests.py` (keep ≤2 fingerprints) |
 
 Snapshots / state may include `entry_gate_id` / `entry_gate_fingerprint` alongside FMS fingerprints (v1.13.6+).
+
+Isolation harnesses never write here: pytest runs each test from its own temp dir (`tests/conftest.py`) and the smoke script writes `tests/fixtures/logs/`.
 
 A fresh clone has an empty or absent `logs/` directory until you run `run_simulation.bat` or `python -m src.main`.
 

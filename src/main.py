@@ -1,24 +1,36 @@
 
+import argparse
 import logging
 import os
+import sys
+from typing import List, Optional
+
 from src.data.loader import SymbolLoader
 from src.data.storage import StorageManager
-from src.data.fetcher import DataFetcher
 from src.engine.monte_carlo import MonteCarloRunner
+from src.engine.run_process import PID_FILE, clear_pid, write_pid
+from src.logic.run_period import (
+    DEFAULT_FIXED_DAYS,
+    REFERENCE_TICKERS,
+    RunPeriodError,
+    get_data_bounds,
+    resolve_fixed_period,
+)
 from src.metadata import APP_VERSION
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
-import argparse
+SEED_SYMBOLS = ["VOO", "QQQ", "IAU", "102110.KS"]
 
-def prepare_data(master_list, storage, sample_size=None):
+
+def prepare_data(master_list, storage, sample_size=None, fetch: bool = True):
     """
     Pre-fetch data for the master list into storage if not exists.
     sample_size: If set, slice the master list.
+    fetch: False = local cache only (missing symbols are skipped and counted).
     """
-    fetcher = DataFetcher()
-    seed_symbols = ["VOO", "QQQ", "IAU", "102110.KS"]
+    seed_symbols = SEED_SYMBOLS
     
     if sample_size:
         # Mix 30 US, 15 Korean, 10 Hong Kong symbols for cross-market testing
@@ -37,7 +49,19 @@ def prepare_data(master_list, storage, sample_size=None):
     else:
         subset = list(set(master_list + seed_symbols))
         logger.info(f"Preparing data for {len(subset)} symbols (FULL LIST + SEED)...")
-    
+
+    if not fetch:
+        cached = [t for t in subset if storage.exists(t)]
+        logger.info(
+            "--no-fetch: using local cache only (%s cached, %s missing skipped)",
+            len(cached),
+            len(subset) - len(cached),
+        )
+        return cached
+
+    from src.data.fetcher import DataFetcher
+
+    fetcher = DataFetcher()
     count = 0
     for ticker in subset:
         if not storage.exists(ticker):
@@ -54,54 +78,111 @@ def prepare_data(master_list, storage, sample_size=None):
 
     return subset
 
-def main():
+
+def _valid_date(value: str) -> str:
+    import datetime
+
+    try:
+        datetime.datetime.strptime(value, "%Y-%m-%d")
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"날짜 형식은 YYYY-MM-DD 입니다: {value!r}")
+    return value
+
+
+def parse_run_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description='Momentum Backtest Simulation')
     parser.add_argument('--full', action='store_true', help='Run full scale simulation (All symbols, 1000 runs)')
-    args = parser.parse_args()
-    logger.info("BackTestMomentum %s", APP_VERSION)
+    parser.add_argument('--start-date', type=_valid_date, default=None,
+                        help='Fixed-date run start (YYYY-MM-DD; weekend snaps to next Monday)')
+    parser.add_argument('--end-date', type=_valid_date, default=None,
+                        help='Fixed-date run end (YYYY-MM-DD; weekend snaps to previous Friday)')
+    parser.add_argument('--days', type=int, default=None,
+                        help=f'Fixed-date run length in business days after start (default {DEFAULT_FIXED_DAYS})')
+    parser.add_argument('--no-fetch', action='store_true',
+                        help='Local parquet cache only (no data / benchmark download)')
+    args = parser.parse_args(argv)
 
-    if args.full:
+    if args.start_date is None:
+        if args.end_date is not None or args.days is not None:
+            parser.error("--end-date / --days 는 --start-date 와 함께 사용해야 합니다.")
+    else:
+        if args.full:
+            parser.error("--full 과 --start-date 는 함께 사용할 수 없습니다.")
+        if args.end_date is not None and args.days is not None:
+            parser.error("--end-date 와 --days 는 함께 사용할 수 없습니다.")
+
+    if args.start_date is not None:
+        args.mode = "fixed"
+        args.n_sim = 1
+        if args.end_date is not None:
+            args.fixed_days = None
+        else:
+            args.fixed_days = args.days if args.days is not None else DEFAULT_FIXED_DAYS
+        args.days = args.fixed_days
+        args.sample = None
+        args.out_file = "logs/simulation_report_fixed.csv"
+    elif args.full:
+        args.mode = "full"
+        args.n_sim, args.days, args.sample = 1000, 252, None
+        args.out_file = "logs/simulation_report_full.csv"
+    else:
+        args.mode = "dry"
+        args.n_sim, args.days, args.sample = 1, 60, 50
+        args.out_file = "logs/simulation_report_dry.csv"
+    return args
+
+
+def main(argv: Optional[List[str]] = None, *, storage: Optional[StorageManager] = None) -> int:
+    args = parse_run_args(argv)
+    logger.info("BackTestMomentum %s", APP_VERSION)
+    os.makedirs("logs", exist_ok=True)
+    storage = storage if storage is not None else StorageManager("data")
+
+    period = None
+    if args.mode == "fixed":
+        logger.info("Starting Event-Driven Backtesting System (FIXED DATE)...")
+        if not args.no_fetch:
+            prepare_data(list(REFERENCE_TICKERS), storage, fetch=True)
+        try:
+            period = resolve_fixed_period(
+                args.start_date,
+                end=args.end_date,
+                n_days=args.fixed_days,
+                bounds=get_data_bounds(storage),
+            )
+        except RunPeriodError as e:
+            print(f"[기간 오류] {e.message}")
+            logger.error("Run period rejected (%s): %s", e.code, e.message)
+            return 2
+        print(period.summary_ko())
+    elif args.mode == "full":
         logger.info("Starting Event-Driven Backtesting System (FULL SCALE)...")
-        n_sim = 1000
-        days = 252
-        sample = None # All
-        out_file = "logs/simulation_report_full.csv"
     else:
         logger.info("Starting Event-Driven Backtesting System (DRY RUN)...")
-        n_sim = 1
-        days = 60
-        sample = 50 
-        out_file = "logs/simulation_report_dry.csv"
-    
-    # Ensure logs dir exists
-    if not os.path.exists("logs"):
-        os.makedirs("logs")
 
-    # Setup components
-    loader = SymbolLoader(".")
-    storage = StorageManager("data")
-    
-    # Load Master List
-    master_list = loader.get_master_list()
-    logger.info(f"Loaded {len(master_list)} symbols in Master List.")
-    
-    # Prepare Data
-    valid_subset = prepare_data(master_list, storage, sample_size=sample)
-    
-    # Run Monte Carlo
-    runner = MonteCarloRunner(storage, valid_subset)
-    
-    logger.info(f"Running Monte Carlo Simulation ({n_sim} runs, {days} days)...")
-    runner.run(n_simulations=n_sim, days_per_sim=days, output_file=out_file)
-    
-    # Final Report
-    report = runner.get_report()
-    print("\n--- Final Simulation Report ---")
-    print(report)
-    
-    if not report.empty:
-        # Save final timestamped or just overwrite
-        pass # Already saved incrementally/final in run()
+    write_pid(PID_FILE)
+    try:
+        loader = SymbolLoader(".")
+        master_list = loader.get_master_list()
+        logger.info(f"Loaded {len(master_list)} symbols in Master List.")
+
+        valid_subset = prepare_data(master_list, storage, sample_size=args.sample, fetch=not args.no_fetch)
+
+        runner = MonteCarloRunner(storage, valid_subset, fetch_benchmark=not args.no_fetch)
+        if period is not None:
+            logger.info("Running fixed-date simulation (%s decision days)...", period.decision_days)
+            runner.run_fixed(period, output_file=args.out_file)
+        else:
+            logger.info(f"Running Monte Carlo Simulation ({args.n_sim} runs, {args.days} days)...")
+            runner.run(n_simulations=args.n_sim, days_per_sim=args.days, output_file=args.out_file)
+
+        report = runner.get_report()
+        print("\n--- Final Simulation Report ---")
+        print(report)
+    finally:
+        clear_pid(PID_FILE)
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

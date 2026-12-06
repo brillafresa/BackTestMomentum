@@ -1,6 +1,6 @@
 # Production baseline (what is actually applied)
 
-**Last confirmed:** 2026-12-06 (v1.16.0: ACCUM 500k/300k; liq 500k / 1/10; production entry gate off).
+**Last confirmed:** 2026-12-06 (v1.18.0: fixed-date run mode, no strategy change; v1.17.0: L&I exclusion + exit cut 0.75; v1.16.0: ACCUM 500k/300k, liq 500k / 1/10, entry gate off).
 
 This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab sessions under `logs/fms_lab/` are **experiments only** until Gate E promote.
 
@@ -8,7 +8,9 @@ This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab s
 
 | Axis | Value | SSOT |
 |------|--------|------|
-| App version | `v1.17.0` | [`src/metadata.py`](../src/metadata.py) |
+| App version | `v1.18.0` | [`src/metadata.py`](../src/metadata.py) |
+| Run modes | Random (dry 1×60, `--full` 1000×252) or **fixed date** (`--start-date` + `--days N` / `--end-date`; weekday snap; bounds = `MIN_BACKTEST_START`, 200-session warm-up, VOO ∩ 102110.KS data). Strategy identical in all modes | [`src/logic/run_period.py`](../src/logic/run_period.py), [`src/main.py`](../src/main.py) |
+| Leveraged / inverse ETFs | Excluded from US/KR/HK master list and daily universe (Momentum v5.2.1 byte mirror, commit `228710f`) | [`src/logic/universe_policy.py`](../src/logic/universe_policy.py), [`policy_data/SOURCE.json`](../policy_data/SOURCE.json) |
 | End-of-run charts | growth + portfolio → `logs/chart_snapshots/<sim>/run_N/` | [`src/engine/chart_export.py`](../src/engine/chart_export.py) |
 | FMS panel harmonize | native as-of clip; **no coverage% drop** | [`src/logic/fms_indicators.py`](../src/logic/fms_indicators.py) `coverage=None` |
 | Min backtest start | FX floor 2016-11-17 + ~200 bdays ≈ **2017-08-24** | [`src/logic/sim_bounds.py`](../src/logic/sim_bounds.py) `MIN_BACKTEST_START` |

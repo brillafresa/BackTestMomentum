@@ -74,12 +74,9 @@ def main() -> int:
         fx_usdkrw=usdkrw,
         fx_jpykrw=jpykrw,
         fx_hkdkrw=hkdkrw,
+        log_dir=str(ROOT / "tests" / "fixtures" / "logs"),
     )
     bt.set_master_list(master)
-    bt.log_dir = str(ROOT / "tests" / "fixtures" / "logs")
-    bt.snapshot_dir = str(Path(bt.log_dir) / "snapshots")
-    Path(bt.snapshot_dir).mkdir(parents=True, exist_ok=True)
-    bt.state_file = str(Path(bt.log_dir) / "simulation_state.json")
     bt.run()
 
     logger.info(
