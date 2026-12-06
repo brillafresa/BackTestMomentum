@@ -8,7 +8,7 @@ This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab s
 
 | Axis | Value | SSOT |
 |------|--------|------|
-| App version | `v1.16.0` | [`src/metadata.py`](../src/metadata.py) |
+| App version | `v1.16.3` | [`src/metadata.py`](../src/metadata.py) |
 | End-of-run charts | growth + portfolio → `logs/chart_snapshots/<sim>/run_N/` | [`src/engine/chart_export.py`](../src/engine/chart_export.py) |
 | FMS panel harmonize | native as-of clip; **no coverage% drop** | [`src/logic/fms_indicators.py`](../src/logic/fms_indicators.py) `coverage=None` |
 | Min backtest start | FX floor 2016-11-17 + ~200 bdays ≈ **2017-08-24** | [`src/logic/sim_bounds.py`](../src/logic/sim_bounds.py) `MIN_BACKTEST_START` |

@@ -38,6 +38,12 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 | End-of-run chart snapshots | growth + portfolio HTML/PNG under `logs/chart_snapshots/` | `pytest tests/test_chart_export.py -q` |
 | E2E smoke (mock) | Mini backtest without API | `scripts/setup_mock_universe.py` then `scripts/run_harness_smoke.py` |
 
+**2026-12-06 (v1.16.3):** Monitoring log completeness: hard-stop / full trailing exit / liquidation sells / buys / liquidation start / rescue all log with `[YYYY-MM-DD]` sim date (no strategy change). Harness: `test_log_dates`.
+
+**2026-12-06 (v1.16.2):** Monitoring log: trailing-stop / insufficient-cash lines carry `[YYYY-MM-DD]` sim date (no strategy change). Harness: `test_log_dates`.
+
+**2026-12-06 (v1.16.1):** Universe min history aligned to Momentum (KR/HK/JP 63 bars; US 200); `korean_universe.csv` synced to Momentum (862). FMS numerically identical to Momentum v5.1.3. Harness: `test_universe_min_bars`.
+
 **2026-12-06 (v1.16.0):** ACCUM budgets 500k/300k; liquidation 500k/day or 1/10 shares; production entry gate → `gate_none`; trailing full exit frees ACCUM slot (position still deleted at shares==0). Harnesses: `test_accum_budget_tiers`, `test_strategy_doc_parity`, `test_entry_gate`, `test_strategy_entry_gate`, `test_backtest_validity`.
 
 **2026-12-05 (v1.15.6):** After each MC turn, export growth + portfolio charts to `logs/chart_snapshots/<sim>/run_N/` (HTML always; PNG via kaleido). How verified: mock history → HTML files; empty noop. Harness: `test_chart_export.py`.

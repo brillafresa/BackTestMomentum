@@ -4,6 +4,11 @@ import numpy as np
 import re
 from typing import List, Optional
 
+# v1.16.1: align with Momentum — KR/HK/JP need only the FMS minimum (63 bars);
+# US keeps ~200 bars because the SMA200 Finviz screen is mirrored locally.
+MIN_BARS_BYPASS_MARKETS = 63
+MIN_BARS_US = 200
+
 
 class UniverseSimulator:
     """
@@ -102,15 +107,18 @@ class UniverseSimulator:
             else:
                 current_idx = df.index.get_loc(date)
 
-            if current_idx < 200:
-                continue
-
             # Bypass Finviz-style numeric screens for KR / HK / JP listings.
             # Momentum FREE Finviz-screens US only; KR/HK CSVs merge unscreened;
             # .T appears via watchlist/FX path without US $10/vol gates.
+            # Only the FMS minimum history applies (Momentum has no 200-bar rule).
             u = str(ticker).upper()
             if u.endswith((".KS", ".KQ", ".HK", ".T")):
-                valid_symbols.append(ticker)
+                if current_idx + 1 >= MIN_BARS_BYPASS_MARKETS:
+                    valid_symbols.append(ticker)
+                continue
+
+            # US: SMA200 screen needs 200 bars of history.
+            if current_idx < MIN_BARS_US:
                 continue
 
             # Momentum local: Price >= $10

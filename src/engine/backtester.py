@@ -217,6 +217,7 @@ class Backtester:
             )
             
             # 4. Strategy Signal Generation
+            prev_status = {t: p.status for t, p in self.positions.items()}
             orders = self.strategy.get_orders(
                 date,
                 self.positions,
@@ -227,6 +228,7 @@ class Backtester:
                 fx_jpykrw=fx_jpykrw,
                 fx_hkdkrw=fx_hkdkrw,
             )
+            self._log_status_changes(date, prev_status)
             
             # --- START SEED INJECTION ---
             if i == 0 and self.seed_symbols:
@@ -240,7 +242,9 @@ class Backtester:
                             target_value=float(self.seed_value),
                         )
                     )
-                logger.info(f"Injected initial seed orders for {self.seed_symbols}")
+                logger.info(
+                    f"[{date.date()}] Injected initial seed orders for {self.seed_symbols}"
+                )
             # --- END SEED INJECTION ---
 
             # 4.5 Immediate (intraday stops) vs next-open queue
@@ -285,6 +289,27 @@ class Backtester:
             return_pct = (current_equity - self.capital) / self.capital * 100
             if i % 20 == 0 or i == len(dates) - 2:
                 logger.info(f"[{date.date()}] Equity: {current_equity:,.0f} KRW | Return: {return_pct:.2f}%")
+
+    def _log_status_changes(
+        self,
+        date: pd.Timestamp,
+        prev_status: Dict[str, PositionStatus],
+    ) -> None:
+        """Log ACCUMULATING→LIQUIDATING (start) and LIQUIDATING→ACCUMULATING (Rescue)."""
+        for t, p in self.positions.items():
+            before = prev_status.get(t)
+            if before is None or before == p.status:
+                continue
+            if p.status == PositionStatus.LIQUIDATING:
+                logger.info(
+                    f"[{date.date()}] Liquidation started for {t}: {p.shares} shares, "
+                    f"reason={p.liquidation_reason or 'n/a'}"
+                )
+            elif p.status == PositionStatus.ACCUMULATING:
+                logger.info(
+                    f"[{date.date()}] Rescued {t} back to ACCUMULATING (FMS recovered): "
+                    f"{p.shares} shares"
+                )
 
     def _data_map_asof(self, date: pd.Timestamp, extra: Optional[set] = None) -> Dict[str, pd.DataFrame]:
         tickers = set(self.positions.keys())
@@ -347,7 +372,9 @@ class Backtester:
             else:
                 df = self._ticker_frame(order.ticker)
                 if df is None or not has_bar_on(df, execute_date):
-                    logger.warning(f"No price for {order.ticker} on {execute_date}, skipping execution")
+                    logger.warning(
+                        f"[{execute_date.date()}] No price for {order.ticker}, skipping execution"
+                    )
                     continue
                 # Exact session row (normalized match)
                 idx = pd.DatetimeIndex(df.index).normalize()
@@ -420,9 +447,16 @@ class Backtester:
                         "ticker": order.ticker,
                         "amount": cost_krw
                     })
+                    logger.info(
+                        f"[{execute_date.date()}] Bought {order.ticker}: "
+                        f"{order.quantity} @ {price:.2f} ({cost_krw:,.0f} KRW), "
+                        f"{p.shares} held. reason={order.reason or 'ACCUM'}"
+                    )
                     
                 else:
-                    logger.warning(f"Insufficient cash to buy {order.ticker}")
+                    logger.warning(
+                        f"[{execute_date.date()}] Insufficient cash to buy {order.ticker}"
+                    )
             
             elif order.signal_type == SignalType.SELL:
                 if order.ticker not in self.positions: continue
@@ -455,12 +489,29 @@ class Backtester:
                 
                 if "HARD_STOP" in order.reason:
                     self.daily_events["hard_stops"].append(order.ticker)
+                    logger.info(
+                        f"[{execute_date.date()}] Executed Hard Stop for {order.ticker}: "
+                        f"sold {qty} @ {price:.2f}, {p.shares} left."
+                    )
                 
                 if "TRAILING_STOP" in order.reason:
                     self.daily_events["trailing_stops"].append({
                         "ticker": order.ticker,
                         "price": price
                     })
+                    if p.shares == 0:
+                        logger.info(
+                            f"[{execute_date.date()}] Executed Trailing Stop Exit for {order.ticker}: "
+                            f"sold {qty} @ {price:.2f}, 0 left (position closed)."
+                        )
+
+                if "HARD_STOP" not in order.reason and "TRAILING_STOP" not in order.reason:
+                    closed_note = " (position closed)" if p.shares == 0 else ""
+                    logger.info(
+                        f"[{execute_date.date()}] Executed Liquidation Sell for {order.ticker}: "
+                        f"sold {qty} @ {price:.2f}, {p.shares} left{closed_note}. "
+                        f"reason={p.liquidation_reason or order.reason or 'n/a'}"
+                    )
 
                 if p.shares == 0:
                      del self.positions[order.ticker]
@@ -470,7 +521,8 @@ class Backtester:
                         if new_watermark is None: new_watermark = price
                         p.highest_3d_median = new_watermark
                         logger.info(
-                            f"Executed Trailing Stop Half for {order.ticker}. "
+                            f"[{execute_date.date()}] Executed Trailing Stop Half for {order.ticker}: "
+                            f"sold {qty} @ {price:.2f}, {p.shares} left. "
                             f"Remainder Avg: {p.avg_price:.2f}, High Watermark Reset to: {p.highest_3d_median:.2f}"
                         )
 

@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.16.3] - 2026-12-06
+
+### Added
+- **Monitoring log (sim-date prefix `[YYYY-MM-DD]` on every line; no strategy change; `tests/test_log_dates.py`)**:
+  - `Executed Hard Stop` (previously no log); `Executed Trailing Stop Exit` for full trailing exits (previously silent); trailing-half line now reports actual filled qty.
+  - `Executed Liquidation Sell` for every liquidation installment / force-liq fill, with `reason=` and `(position closed)` on the last one.
+  - `Bought <ticker>` for every ACCUM / new-entry / seed BUY fill (INFO — logs are longer).
+  - `Liquidation started` (with reason) and `Rescued ... back to ACCUMULATING` on status changes (`Backtester._log_status_changes`).
+  - `No price for ...` warning and seed-injection line now use the same date-only prefix.
+
+## [v1.16.2] - 2026-12-06
+
+### Changed
+- **Monitoring log**: `Executed Trailing Stop Half` and `Insufficient cash` lines now start with the simulation date `[YYYY-MM-DD]` (wall-clock timestamps are not market dates, so repeated trailing sells on one ticker looked like duplicates). Trailing line also shows sold qty, exec price and shares left. No strategy change; harness `tests/test_log_dates.py`.
+
+## [v1.16.1] - 2026-12-06
+
+### Changed
+- **Universe min history (Momentum parity)**: KR/HK/JP (`.KS/.KQ/.HK/.T`) now need only **63 bars** (FMS minimum) instead of the BackTest-only 200-bar gate. US still needs 200 bars (local SMA200 screen). Constants `MIN_BARS_BYPASS_MARKETS` / `MIN_BARS_US` in `src/logic/universe.py`; harness `tests/test_universe_min_bars.py`.
+- **`universe/korean_universe.csv`**: synced to Momentum (809 → 862 symbols; +53 mostly alphanumeric-code ETFs, sorted). HK list already identical. Production run needs a data fetch for the new symbols; past backtest results will differ.
+
+### Verified
+- Numeric FMS parity vs Momentum v5.1.3 (synthetic KR + fixtures): max |ΔFMS| = 0.0; Tradeable / Filter_Status / ranks identical. No FMS code change required.
+
 ## [v1.16.0] - 2026-12-06
 
 ### Changed

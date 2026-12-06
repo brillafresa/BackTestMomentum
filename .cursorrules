@@ -23,6 +23,7 @@ This is an Event-Driven Backtesting System for a momentum strategy. It uses Pyth
 - **FMS Tradeable split (v1.14.0)**: Momentum v5.1.0 schema; harnesses `test_tradeability_med3`, `test_fms_alive_pullback`, `test_new_entry_top20`.
 - **Trend exit (v1.15.0)**: `FMS < 1.5`; harness `tests/test_trend_exit_gate.py`.
 - **Rescue (v1.15.5)**: P2 `trend_exit` LIQUIDATING only stops sells on **FMS ≥ 1.5** (excl. `newly_liquidating` / P3 `force_liquidity`); then §3.B cuts; harness `tests/test_strategy_doc_parity.py`.
+- **Universe min history (v1.16.1)**: KR/HK/JP (`.KS/.KQ/.HK/.T`) eligible at ≥63 bars (FMS minimum, Momentum parity); US keeps 200 bars (SMA200 screen). `korean_universe.csv` mirrors Momentum. Harness `tests/test_universe_min_bars.py`.
 - **Version**: `src/metadata.py` (`APP_VERSION`). Keep README badge and CHANGELOG in sync when bumping. Human-oriented workflow notes: `DEVELOPMENT.md` (do not duplicate long rules text here vs README—this file wins for AI; **`HARNESS_RULES.md` overrides when verification policy conflicts**).
 
 # Coding Standards
