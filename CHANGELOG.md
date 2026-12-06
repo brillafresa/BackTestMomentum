@@ -4,6 +4,38 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.19.0] - 2026-12-07
+
+Experiment: invert the two daily ACCUM budget amounts (inverse pyramid, to soften chasing the highest FMS). Amounts only; no other strategy change.
+
+### Changed
+- **ACCUM daily budgets**: `FMS >= 7.5` (Tradeable) **500k → 300k** KRW; `4.5 <= FMS < 7.5` (Tradeable) **300k → 500k** KRW; else 0 (unchanged).
+- **Constant names** no longer embed KRW amounts: `FMS_CUT_500K` → `FMS_CUT_ACCUM_HIGH` (7.5), `FMS_CUT_300K` → `FMS_CUT_ACCUM_MID` (4.5), `ACCUM_BUDGET_HIGH` → `ACCUM_BUDGET_HIGH_FMS_KRW` (300_000), `ACCUM_BUDGET_MID` → `ACCUM_BUDGET_MID_FMS_KRW` (500_000). No compatibility aliases (only the sync script, one test and the baseline command referenced the old names).
+- `scripts/check_momentum_sync.py`: uses the new names; still compares FMS thresholds only (7.5 / 4.5 / 0.75). KRW amounts are not compared, so Momentum stays untouched and the check remains in sync.
+
+### Removed (dead code; no caller in `src/`, `tests/`, `scripts/`, `.bat` entry points)
+- `StrategyEngine._fx` (private FX helper never called; sizing uses `local_to_krw` / `_share_price_krw`) and its now-unused `fx_rate_to_krw` import.
+- `fms_features.PRODUCTION_FMS_WEIGHTS` (back-compat alias of `LEGACY_SPARSE_FMS_WEIGHTS`; no importer left) and `fms_features.candidate_feature_columns` (unused scratch-refit helper).
+- `DataFetcher.fetch_batch_history` (unused; `src/main.py` calls `fetch_history` per ticker) and its unused `typing` imports.
+- Unused `numpy` / `pytest` imports in `tests/test_strategy_doc_parity.py`.
+- Kept on purpose: provenance IDs (`PRODUCTION_SNAPSHOT_ID`, `PRODUCTION_ENTRY_GATE_SESSION`), Momentum-ported indicators (`align_bday_ffill`, `ytd_return`; 1:1 port of Momentum `core/indicators.py`), FMS lab I/O helpers.
+
+### Unchanged (pinned by `tests/test_accum_budget_tiers.py`)
+- FMS thresholds 7.5 / 4.5 / 0.75, liquidation pace (small 500k/day, large 1/10), hard −12% / trailing stops, Top20 new-entry rank, leveraged/inverse policy, production `entry_gate = gate_none`.
+
+### Impact
+- The +90k one-share price cap follows the budget: high tier (FMS ≥ 7.5) now skips shares above 390k, mid tier (4.5–7.5) up to 590k.
+- Results are not comparable with v1.18.0 and earlier. Momentum keeps its own amounts (300k / 200k); the BackTest amounts are an intentional experimental deviation.
+
+### Verification
+- Tests were updated first and confirmed failing (10 failed against v1.18.0 code), then green after the change: `test_accum_budget_tiers` (new boundary values, constant values/names, fixed-item guards), `test_strategy_doc_parity` (Rescue then tiers 5.0→500k / 9.0→300k; +90k cap 550k bought / 600k skipped at FMS 5.0, 380k bought / 400k skipped at FMS 8.0), `test_trend_exit_cut_075`.
+- `python scripts/check_momentum_sync.py` → in sync with pinned Momentum commit.
+- Quant harnesses added or changed on 2026-12-07 (all Mock data, no network):
+  - `test_accum_budget_tiers`: boundaries 7.5 / 7.49 / 4.5 / 4.49 → 300k / 500k / 500k / 0; Tradeable=False → 0; cohort size irrelevant; constant values; no KRW amount in `FMS_CUT_*` / `ACCUM_BUDGET_*` names and legacy names absent; fixed items (exit 0.75, liq 500k and 1/10, hard 0.88, trailing 1.07 / 0.93 / 3d, Top20, production `gate_none`).
+  - `test_strategy_doc_parity`: tier sizing after Rescue and the per-tier +90k cap (helper `_buy_tickers_for_held`).
+  - `test_trend_exit_cut_075`: thresholds asserted through the new names.
+- Final state: full pytest 284 passed, `scripts/run_harness_smoke.py` pass, imports of `src.main`, `src.dashboard.app` (AppTest smoke) and `src.data.us_listed_universe` (all `.bat` entry points) checked.
+
 ## [v1.18.0] - 2026-12-06
 
 Fixed-date backtest in the CLI and dashboard. No strategy change; random runs keep their previous behaviour.

@@ -243,8 +243,8 @@ def test_hard_stop_proceeds_count_toward_liquidity():
     positions["KEEPME.KS"].ticker = "KEEPME.KS"
     data_map = {"STOPME.KS": df_stop, "KEEPME.KS": df_keep}
     fms = pd.DataFrame({"FMS": [8.0, 8.0]}, index=["STOPME.KS", "KEEPME.KS"])
-    # Scale hard-stop so proceeds cover KEEPME daily TV (FMS≥7.5 → 500k).
-    # 11000 * 50 open = 550_000 KRW proceeds > 500k need.
+    # Scale hard-stop so proceeds cover KEEPME daily TV (FMS≥7.5 → high-tier 300k).
+    # 11000 * 50 open = 550_000 KRW proceeds > 300k need.
     positions["STOPME.KS"].shares = 11000
     positions["STOPME.KS"].total_invested = 200.0 * 11000
 

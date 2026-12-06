@@ -6,7 +6,9 @@ Compares, against the Momentum commit pinned in ``policy_data/SOURCE.json``:
   - mirrored file bytes (sha256; CSVs compared after CRLF -> LF normalisation)
   - local BackTest files vs manifest (local edits)
   - exit cut (Momentum ``FMS_ACTION_CUT_EXIT`` vs BackTest ``StrategyEngine.FMS_CUT_EXIT``)
-  - budget cuts (Momentum ``FMS_ACTION_CUT_300K/200K`` vs BackTest ``FMS_CUT_500K/300K``)
+  - budget FMS thresholds (Momentum ``FMS_ACTION_CUT_300K/200K`` vs BackTest
+    ``FMS_CUT_ACCUM_HIGH/MID``). Thresholds only: the daily KRW amounts are a
+    BackTest experiment (v1.19.0 inverse tiers) and are intentionally not compared.
   - curated US L&I list (Momentum ``CURATED_US_LEVERAGED_INVERSE`` vs BackTest)
 
 Momentum is read via ``git show <commit>:<path>`` and parsed with ``ast`` (never
@@ -161,20 +163,23 @@ def main(argv: Optional[List[str]] = None) -> int:
     m_config = _git_show(momentum, commit, "config.py")
     m_cfg_src = m_config.decode("utf-8") if m_config else ""
     m_exit = _int_or_float_const(m_cfg_src, "FMS_ACTION_CUT_EXIT")
-    m_300 = _int_or_float_const(m_cfg_src, "FMS_ACTION_CUT_300K")
-    m_200 = _int_or_float_const(m_cfg_src, "FMS_ACTION_CUT_200K")
+    # Momentum names are amount-based (300K/200K); they are the FMS thresholds of
+    # its high / mid tiers. Only thresholds are compared, never KRW amounts.
+    m_high = _int_or_float_const(m_cfg_src, "FMS_ACTION_CUT_300K")
+    m_mid = _int_or_float_const(m_cfg_src, "FMS_ACTION_CUT_200K")
 
     from src.logic.strategy import StrategyEngine
 
     bt_exit = float(StrategyEngine.FMS_CUT_EXIT)
-    bt_500 = float(StrategyEngine.FMS_CUT_500K)
-    bt_300 = float(StrategyEngine.FMS_CUT_300K)
+    bt_high = float(StrategyEngine.FMS_CUT_ACCUM_HIGH)
+    bt_mid = float(StrategyEngine.FMS_CUT_ACCUM_MID)
     print(f"[cut] exit: Momentum {m_exit} / BackTest {bt_exit}")
-    print(f"[cut] budget 7.5/4.5: Momentum {m_300}/{m_200} / BackTest {bt_500}/{bt_300}")
+    print(f"[cut] budget thresholds high/mid: Momentum {m_high}/{m_mid} / BackTest {bt_high}/{bt_mid}")
+    print("[note] ACCUM KRW amounts are a BackTest experiment (v1.19.0) and are not compared")
     if m_exit != bt_exit:
         problems.append(f"exit cut differs: Momentum {m_exit} vs BackTest {bt_exit}")
-    if (m_300, m_200) != (bt_500, bt_300):
-        problems.append(f"budget cuts differ: Momentum {m_300}/{m_200} vs BackTest {bt_500}/{bt_300}")
+    if (m_high, m_mid) != (bt_high, bt_mid):
+        problems.append(f"budget thresholds differ: Momentum {m_high}/{m_mid} vs BackTest {bt_high}/{bt_mid}")
 
     # 4. Curated L&I list.
     up_blob = _git_show(momentum, commit, "core/universe_policy.py")

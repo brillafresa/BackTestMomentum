@@ -15,7 +15,7 @@ Legacy sparse-linear + cash-like gate (v4.6–v4.7) remains as
 
 from __future__ import annotations
 
-from typing import Dict, Iterable, List, Mapping, Optional
+from typing import Dict, Iterable, Mapping, Optional
 
 import numpy as np
 import pandas as pd
@@ -96,8 +96,6 @@ LEGACY_SPARSE_FMS_WEIGHTS = {
     "TREND_EFFICIENCY_REWARD_15D": 0.10776592373907062,
     "RANGE_COMPRESSION_20D": 0.10416888196208451,
 }
-# Back-compat aliases used by older harness imports.
-PRODUCTION_FMS_WEIGHTS = LEGACY_SPARSE_FMS_WEIGHTS
 CASH_R3M_FULL = 0.01
 CASH_R3M_NONE = 0.05
 CASH_VOL_FULL = 0.005
@@ -895,15 +893,3 @@ FEATURE_DIRECTION: Dict[str, int] = {
     "NEG_DAY_FRAC_10D": -1,
     "CHOP_RATIO": -1,
 }
-
-
-def candidate_feature_columns(frame: pd.DataFrame) -> List[str]:
-    """Return scratch-refit candidate columns present in ``frame``."""
-    banned = {"rank", "R_4M", "R_6M"}
-    cols = []
-    for col in frame.columns:
-        if col in banned:
-            continue
-        if col in FEATURE_DIRECTION or col.startswith(("R_", "LOG_", "TREND_", "EMA", "UNDER_", "DOWN_", "UP_", "DD_", "POST_", "STALE", "MaxDD", "Vol", "PRICE_", "RECOVERY", "RANGE_", "SLOPE_", "DOWNSIDE", "UPSIDE", "WORST_", "SEG_", "PRIOR_")):
-            cols.append(col)
-    return sorted(set(cols))

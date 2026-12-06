@@ -13,7 +13,7 @@ All business logic must be verifiable **without** live market data or external A
 | Engine | `src/engine/backtester.py`, `src/engine/monte_carlo.py` | Inject Mock `StorageManager` (or in-memory store) + Mock FX. No yfinance. |
 | Data I/O | `src/data/fetcher.py`, live `load_fx_for_fms()`, remote universe builds | **Out of harness scope.** Integration only after logic/engine pass harness. |
 
-**Hard rule:** A change to strategy (incl. **absolute FMS budget cuts** 7.5→500k / 4.5→300k / 0.75 exit, **FMS&lt;0.75 trend exit**, **Rescue P2-only FMS≥0.75 stop-sells**, **leveraged/inverse universe policy (Momentum mirror)**, **Tradeable gates**, **hard/trailing stops**, **slot/liquidity force-liquidate**, **liq pace 500k / 1/10**, **value-based fills**), FMS (incl. **pure score + Tradeable/Filter_Status**, **panel harmonize / coverage policy**), universe filtering, entry gate (`gate_none` production), sim calendar bounds (`MIN_BACKTEST_START`), or the day-by-day backtester loop is incomplete until a harness run proves the behavior with isolated Mock data.
+**Hard rule:** A change to strategy (incl. **absolute FMS budget cuts** 7.5→300k / 4.5→500k / 0.75 exit (v1.19.0 inverse tiers), **FMS&lt;0.75 trend exit**, **Rescue P2-only FMS≥0.75 stop-sells**, **leveraged/inverse universe policy (Momentum mirror)**, **Tradeable gates**, **hard/trailing stops**, **slot/liquidity force-liquidate**, **liq pace 500k / 1/10**, **value-based fills**), FMS (incl. **pure score + Tradeable/Filter_Status**, **panel harmonize / coverage policy**), universe filtering, entry gate (`gate_none` production), sim calendar bounds (`MIN_BACKTEST_START`), or the day-by-day backtester loop is incomplete until a harness run proves the behavior with isolated Mock data.
 
 ## 2. Harness-Before-Code
 
@@ -61,8 +61,12 @@ python scripts/run_harness_smoke.py
 # Pytest isolation suite
 python -m pytest tests/ -q
 
-# Targeted: FMS ACCUM absolute cuts (7.5 → 500k / 4.5 → 300k / else 0)
+# Targeted: FMS ACCUM absolute cuts (7.5 → 300k / 4.5 → 500k / else 0; v1.19.0)
+# Also guards: amount-free constant names, fixed items (exit / liq pace / stops / gate_none)
 python -m pytest tests/test_accum_budget_tiers.py -q
+
+# Targeted: per-tier +90k one-share price cap (high tier 390k / mid tier 590k)
+python -m pytest tests/test_strategy_doc_parity.py -q -k "price"
 
 # Targeted: Priority-2 trend exit (FMS < 0.75, v1.17.0)
 python -m pytest tests/test_trend_exit_gate.py tests/test_trend_exit_cut_075.py -q

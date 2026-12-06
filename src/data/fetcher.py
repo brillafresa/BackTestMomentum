@@ -3,7 +3,6 @@ import time
 import logging
 import yfinance as yf
 import pandas as pd
-from typing import Optional, List, Dict, Union
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
@@ -74,28 +73,3 @@ class DataFetcher:
                 delay *= 2 # Exponential backoff
                 
         return pd.DataFrame()
-
-    def fetch_batch_history(self, tickers: List[str], period: str = "max", interval: str = "1d") -> Dict[str, pd.DataFrame]:
-        """
-        Fetches data for multiple tickers. 
-        Note: yf.download is already threaded. 
-        If we want strict individual control, we might iterate.
-        But yf.download(list) is much faster.
-        
-        For this simplified version with strict retry requirements per ticker, 
-        it might be safer to iterate or use yf chunking if we want to handle individual failures granularly.
-        However, the user asked for strict retry if API fails.
-        
-        Let's implement a chunked approach where we try to download a chunk.
-        """
-        # For strict compliance with "Retry Logic for failed request", calling 
-        # yf.download on a large list might partially fail.
-        # To be safe and robust as requested, let's fetch individually or in small chunks
-        # and handle retries at that level.
-        
-        results = {}
-        for ticker in tickers:
-            df = self.fetch_history(ticker, period, interval)
-            if not df.empty:
-                results[ticker] = df
-        return results

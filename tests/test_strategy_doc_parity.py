@@ -8,6 +8,10 @@ FMS ≥ 0.75 → stop installment sells; then §3.B cuts — NOT Top20-gated;
 Priority-3 force-liq never auto-rescues), trailing activation, and related
 doc/code edges with Mock OHLCV/FMS only.
 
+v1.19.0 inverse tiers: Rescue then §3.B sizes FMS 5.0 → 500k and 9.0 → 300k;
+the +90k one-share price cap follows the tier budget (mid tier: 550k bought /
+600k skipped at FMS 5.0; high tier: 380k bought / 400k skipped at FMS 8.0).
+
 How to run
 ----------
 From repo root (no network / no DataFetcher)::
@@ -19,9 +23,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional
 
-import numpy as np
 import pandas as pd
-import pytest
 
 from src.engine.backtester import Backtester
 from src.logic.strategy import (
@@ -278,7 +280,7 @@ def test_rescue_not_gated_on_top20_or_slot():
 
 
 def test_rescue_then_accum_budget_tiers():
-    """After FMS≥0.75 rescue, §3.B cuts size buys (5.0→300k, 9.0→500k)."""
+    """After FMS≥0.75 rescue, §3.B cuts size buys (5.0→500k mid tier, 9.0→300k high tier)."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -306,7 +308,7 @@ def test_rescue_then_accum_budget_tiers():
     )
     assert pos5.status == PositionStatus.ACCUMULATING
     buys5 = [o for o in orders5 if o.signal_type == SignalType.BUY and o.ticker == "T5"]
-    assert buys5 and buys5[0].target_value == 300_000.0
+    assert buys5 and buys5[0].target_value == 500_000.0
 
     pos9 = _liq("T9")
     orders9 = engine.get_orders(
@@ -314,7 +316,7 @@ def test_rescue_then_accum_budget_tiers():
     )
     assert pos9.status == PositionStatus.ACCUMULATING
     buys9 = [o for o in orders9 if o.signal_type == SignalType.BUY and o.ticker == "T9"]
-    assert buys9 and buys9[0].target_value == 500_000.0
+    assert buys9 and buys9[0].target_value == 300_000.0
 
 
 def test_rescue_ignores_tradeable_but_budget_respects_it():
@@ -436,24 +438,46 @@ def test_no_liquidation_sell_scheduled_on_ticker_holiday():
 # --- +90k cap vs liquidity need ---
 
 
-def test_price_above_budget_plus_90k_excluded_from_buy_capital_need():
-    """Skip that day's buy (stay ACCUMULATING) — must not inflate cash-shortfall force path."""
+def _buy_tickers_for_held(fms_value: float, price_krw: float) -> tuple:
+    """Run one day with a held ACCUM KR name at ``price_krw``; return (buy tickers, status)."""
     engine = StrategyEngine(max_positions=100)
-    # One share price 500k >> 200k+90k (FMS 5 → 200k cut); must stay out of buys
-    df = _flat(60, 500_000.0)
+    df = _flat(60, price_krw)
     day = df.index[-1]
     positions = {"EXP.KS": _accum("EXP.KS", shares=1, avg=50.0)}
-    fms = pd.DataFrame({"FMS": [5.0, 8.0]}, index=["EXP.KS", "OTHER"])
+    fms = pd.DataFrame({"FMS": [fms_value, 8.0]}, index=["EXP.KS", "OTHER"])
     other = _flat(60, 100.0)
-    # Cash 0 would force-liquidate if EXP counted in need; with exclusion, need≈0 for EXP
-    # Add OTHER as new top entry needing cash — only OTHER should drive need after exclusion.
     orders = engine.get_orders(
         day,
         positions,
         fms,
         {"EXP.KS": df, "OTHER": other},
-        cash_balance=1e9,  # plenty of cash — assert EXP not in buy orders
+        cash_balance=1e9,  # plenty of cash — only the price cap decides
     )
     buys = [o for o in orders if o.signal_type == SignalType.BUY]
-    assert all(o.ticker != "EXP.KS" for o in buys)
-    assert positions["EXP.KS"].status == PositionStatus.ACCUMULATING
+    return {o.ticker for o in buys}, positions["EXP.KS"].status
+
+
+def test_price_above_budget_plus_90k_excluded_from_buy_capital_need():
+    """Skip that day's buy (stay ACCUMULATING) — must not inflate cash-shortfall force path.
+
+    Mid FMS tier (4.5 <= FMS < 7.5) budget is 500k → cap 590k (v1.19.0).
+    """
+    buys, status = _buy_tickers_for_held(5.0, 600_000.0)  # > 500k + 90k
+    assert "EXP.KS" not in buys
+    assert status == PositionStatus.ACCUMULATING
+
+
+def test_price_within_mid_tier_cap_is_bought():
+    """FMS 5.0 → 500k budget: a 550k share is within the +90k cap (590k)."""
+    buys, status = _buy_tickers_for_held(5.0, 550_000.0)
+    assert "EXP.KS" in buys
+    assert status == PositionStatus.ACCUMULATING
+
+
+def test_high_tier_price_cap_is_300k_plus_90k():
+    """FMS 8.0 → 300k budget: 400k share exceeds the 390k cap; 380k is within it."""
+    buys_over, status_over = _buy_tickers_for_held(8.0, 400_000.0)
+    assert "EXP.KS" not in buys_over
+    assert status_over == PositionStatus.ACCUMULATING
+    buys_ok, _ = _buy_tickers_for_held(8.0, 380_000.0)
+    assert "EXP.KS" in buys_ok

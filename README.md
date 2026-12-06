@@ -1,13 +1,13 @@
 # Event-Driven Momentum Backtesting System
 
-![Version](https://img.shields.io/badge/version-v1.18.0-blue)
+![Version](https://img.shields.io/badge/version-v1.19.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-green)
 
 A sophisticated backtesting system simulating a "Daily Installment Buying & Selling" strategy using Monte Carlo methods.
 
 ## Overview
 This system backtests a momentum “daily installment” style strategy. **Highlights** (see `CHANGELOG.md` for versions):
-*   **FMS Logic v5**: Nonlinear momentum scoring (`alive_pullback`); KOSPI/KOSDAQ/HK alongside US markets. Daily ACCUM budgets sized by **FMS** tiers (500k / 300k / 0 KRW).
+*   **FMS Logic v5**: Nonlinear momentum scoring (`alive_pullback`); KOSPI/KOSDAQ/HK alongside US markets. Daily ACCUM budgets sized by **FMS** tiers (300k / 500k / 0 KRW; v1.19.0 inverse-tier experiment).
 *   **Improved Liquidation Logic**: Fixed massive sell-off bug and implemented **FIFO** accounting for positions.
 *   **Structured Logging**: Snapshots are now organized by `Simulation_ID/Run_ID` for better traceability.
 *   **Dynamic Universe Regeneration**: Reconstructs the investment universe historically based on Finviz-like filters (Price, Volume, SMA, etc.), including segmented Korean tracking.
@@ -114,7 +114,7 @@ This system backtests a momentum “daily installment” style strategy. **Highl
 
 ## Strategy Logic
 The strategy implements:
-1.  **Accumulation**: Daily installment buying by absolute FMS cuts (≥7.5 → 500k, ≥4.5 → 300k, else 0 / hold; Tradeable=False → 0). New entry only if the name would rank in the **top 20 by FMS** among current `ACCUMULATING` + same-day admits + itself **and** Tradeable (fill free slots only). Price capped at Budget + 90,000 KRW. Production entry Score B (`gate_vol_cap`) is **off**.
+1.  **Accumulation**: Daily installment buying by absolute FMS cuts (≥7.5 → 300k, ≥4.5 → 500k, else 0 / hold; Tradeable=False → 0). New entry only if the name would rank in the **top 20 by FMS** among current `ACCUMULATING` + same-day admits + itself **and** Tradeable (fill free slots only). Price capped at Budget + 90,000 KRW. Production entry Score B (`gate_vol_cap`) is **off**.
 2.  **Trend exit**: Switch ACCUMULATING → LIQUIDATING when pure **FMS < 0.75** (Momentum v5.2.0 cut; was 1.5).
 3.  **Rescue**: Priority-2 trend-exit LIQUIDATING stops sells when **FMS ≥ 0.75** (not Top20-gated; Priority-3 force-liq excluded); then §3.B cuts.
 4.  **Liquidation**: Value-based selling rules (FIFO). Forces max **10 stocks per day** into liquidation if cash is insufficient, prioritizing stocks below the `(EMA50 + EMA20)/2` midpoint, then ACCUM FMS bottom-half by Day-T mark KRW.

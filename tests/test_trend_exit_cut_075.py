@@ -65,8 +65,8 @@ def test_exit_cut_constant_is_075():
 
 
 def test_budget_cuts_unchanged():
-    assert StrategyEngine.FMS_CUT_500K == 7.5
-    assert StrategyEngine.FMS_CUT_300K == 4.5
+    assert StrategyEngine.FMS_CUT_ACCUM_HIGH == 7.5
+    assert StrategyEngine.FMS_CUT_ACCUM_MID == 4.5
 
 
 @pytest.mark.parametrize("fms", [0.75, 0.9, 1.0, 1.5, 4.4])

@@ -65,7 +65,7 @@ def _accum(ticker: str) -> Position:
 
 def _ranked_scores() -> Dict[str, float]:
     """
-    T01..T10: FMS >= 7.5 → 300k buys
+    T01..T10: FMS >= 7.5 → positive (high-tier) buys
     T11..T20: 0.75 <= FMS < 4.5 → admit-rank OK but tv=0 (no unheld BUY)
     T21..T30: lower FMS → outside combined top-20 once book fills
     """

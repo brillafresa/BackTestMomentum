@@ -20,7 +20,8 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 
 | Area | What it protects | How to verify |
 |------|------------------|---------------|
-| ACCUM budget absolute cuts | `_get_target_value` FMS ≥7.5→500k / ≥4.5→300k / else 0 (+Tradeable) | `pytest tests/test_accum_budget_tiers.py -q` |
+| ACCUM budget absolute cuts | `_get_target_value` FMS ≥7.5→300k / ≥4.5→500k / else 0 (+Tradeable; v1.19.0 inverse tiers); amount-free constant names; fixed-item guards | `pytest tests/test_accum_budget_tiers.py -q` |
+| +90k price cap per tier | One-share cap = tier budget + 90k (390k high / 590k mid) | `pytest tests/test_strategy_doc_parity.py -q -k price` |
 | Trend exit FMS&lt;0.75 | Priority-2 ACCUM→LIQUIDATING (v1.17.0 cut) | `pytest tests/test_trend_exit_gate.py tests/test_trend_exit_cut_075.py -q` |
 | Leveraged/inverse policy | Momentum v5.2.1 mirror: curated US L&I, KRX label, HK codes, Korean keywords, fail-open denylist; master list + daily universe | `pytest tests/test_leveraged_inverse_policy.py tests/test_policy_source_integrity.py -q` |
 | Liquidity Group 2 | FMS bottom-half ACCUM × Day-T mark KRW ascending | `pytest tests/test_force_liquidate_group2.py -q` |
@@ -41,6 +42,8 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 | Fixed-date run | Weekend snap, data/warm-up bounds, CLI exit 2, `run_mode` metadata, manifest + registry, dashboard preview/disabled start, PID helpers | `pytest tests/test_run_period.py tests/test_run_cli_args.py tests/test_run_manifest.py tests/test_dashboard_run_controls.py tests/test_fixed_date_smoke.py -q` |
 | Dashboard app smoke | Whole `app.py` renders from mock state (imports, run controls, run-mode caption); no network | `pytest tests/test_dashboard_app_smoke.py -q` |
 | Harness output isolation | Tests never write repo `logs/` (conftest `tmp_path` cwd; `Backtester(log_dir=...)`) | `pytest tests/test_harness_log_isolation.py -q` |
+
+**2026-12-07 (v1.19.0):** ACCUM daily budget amounts inverted as an experiment (inverse pyramid): FMS ≥7.5 → 300k, 4.5 ≤ FMS < 7.5 → 500k. Constants renamed to tier names without KRW amounts (`FMS_CUT_ACCUM_HIGH/MID`, `ACCUM_BUDGET_HIGH/MID_FMS_KRW`). FMS thresholds, liquidation pace, L&I policy, `gate_none` unchanged; Momentum untouched (`check_momentum_sync.py` compares thresholds only). How verified: tests updated first and confirmed failing (10 failed), then green; +90k price cap now 390k (high tier) / 590k (mid tier). Harnesses: `test_accum_budget_tiers`, `test_strategy_doc_parity`, `test_trend_exit_cut_075`. Dead-code sweep: removed `StrategyEngine._fx`, `PRODUCTION_FMS_WEIGHTS`, `candidate_feature_columns`, `DataFetcher.fetch_batch_history` (no callers anywhere).
 
 **2026-12-06 (v1.18.0):** Fixed-date backtest (`python -m src.main --start-date ... [--days N | --end-date ...] [--no-fetch]`) and dashboard mode selector with period preview. Weekday calendar (weekends only snap). Every run writes `run_manifest.json` and a `logs/run_registry.csv` row. Dashboard process control uses `logs/sim.pid` instead of `wmic`. No strategy change.
 

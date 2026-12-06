@@ -4,7 +4,7 @@ from typing import List, Dict, Optional
 from enum import Enum
 from dataclasses import dataclass, field
 
-from src.logic.currency import fx_rate_to_krw, has_bar_on, local_to_krw
+from src.logic.currency import has_bar_on, local_to_krw
 from src.logic.entry_gate import EntryGateConfig, GATE_NONE, passes_entry_gate
 from src.logic.tradeable import is_tradeable_in_frame
 
@@ -65,13 +65,17 @@ class StrategyEngine:
     # Combined-rank gate: candidate must be ≤ this FMS rank among
     # (ACCUMULATING ∪ same-day admits ∪ candidate).
     NEW_ENTRY_RANK_LIMIT = 20
-    # Absolute FMS cuts (Momentum UI 적립/편출 — config FMS_ACTION_CUT_*)
-    FMS_CUT_500K = 7.5
-    FMS_CUT_300K = 4.5
+    # Absolute FMS cuts (Momentum UI 적립/편출 — config FMS_ACTION_CUT_*).
+    # Tier names only (no KRW amounts in identifiers): amounts below are tunable.
+    FMS_CUT_ACCUM_HIGH = 7.5  # FMS >= this → high FMS tier
+    FMS_CUT_ACCUM_MID = 4.5  # FMS >= this (and < HIGH) → mid FMS tier
     # Trend-exit cut (Momentum FMS_ACTION_CUT_EXIT, v5.2.0: 1.5 -> 0.75). Exclusive: FMS < 0.75 exits.
     FMS_CUT_EXIT = 0.75
-    ACCUM_BUDGET_HIGH = 500_000.0
-    ACCUM_BUDGET_MID = 300_000.0
+    # Daily ACCUM buy budget (KRW) per FMS tier. v1.19.0 experiment (inverse
+    # pyramid, softer chase of top FMS): high tier 300k, mid tier 500k.
+    # Intentionally differs from Momentum amounts; thresholds stay in sync.
+    ACCUM_BUDGET_HIGH_FMS_KRW = 300_000.0
+    ACCUM_BUDGET_MID_FMS_KRW = 500_000.0
     LIQ_SMALL_DAILY_KRW = 500_000.0
     LIQ_LARGE_SLICE_DAYS = 10
     # Intraday risk (STRATEGY_DESCRIPTION §3.C)
@@ -138,7 +142,7 @@ class StrategyEngine:
         Priority-2 (trend_exit) LIQUIDATING only: FMS >= 0.75 → stop sells
         (→ ACCUMULATING). Priority-3 force_liquidity never auto-rescues.
         Not Top20 / slot / vol gated. Same-day newly_liquidating excluded.
-        Subsequent §3.B absolute cuts decide 0 / 300k / 500k buys.
+        Subsequent §3.B absolute cuts decide 0 / mid-tier / high-tier buys.
         """
         closed = set(positions_to_close_intraday)
         for ticker, p in positions.items():
@@ -254,8 +258,8 @@ class StrategyEngine:
         - non-finite FMS → 0
         - FMS < 0.75 → 0 (편출 handled by trend-exit gate)
         - Tradeable == False → 0 (적립중단)
-        - FMS >= 7.5 → 500,000
-        - FMS >= 4.5 → 300,000
+        - FMS >= 7.5 → 300,000 (``ACCUM_BUDGET_HIGH_FMS_KRW``, v1.19.0)
+        - FMS >= 4.5 → 500,000 (``ACCUM_BUDGET_MID_FMS_KRW``, v1.19.0)
         - else → 0 (적립중단)
         """
         del accumulating_tickers  # absolute cuts; keep kwarg for callers
@@ -269,21 +273,11 @@ class StrategyEngine:
             return 0.0
         if not is_tradeable_in_frame(universe_fms, ticker):
             return 0.0
-        if fms_val >= self.FMS_CUT_500K:
-            return self.ACCUM_BUDGET_HIGH
-        if fms_val >= self.FMS_CUT_300K:
-            return self.ACCUM_BUDGET_MID
+        if fms_val >= self.FMS_CUT_ACCUM_HIGH:
+            return self.ACCUM_BUDGET_HIGH_FMS_KRW
+        if fms_val >= self.FMS_CUT_ACCUM_MID:
+            return self.ACCUM_BUDGET_MID_FMS_KRW
         return 0.0
-
-    def _fx(
-        self,
-        ticker: str,
-        date: pd.Timestamp,
-        fx_usdkrw: Optional[pd.Series],
-        fx_jpykrw: Optional[pd.Series],
-        fx_hkdkrw: Optional[pd.Series],
-    ) -> float:
-        return fx_rate_to_krw(ticker, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw)
 
     def _krw_value(
         self,
@@ -318,7 +312,7 @@ class StrategyEngine:
         Admit unheld names in FMS order when the candidate ranks within
         NEW_ENTRY_RANK_LIMIT among (current ACCUMULATING + same-day admits +
         candidate), is Tradeable, passes the entry gate, has positive buy
-        budget (FMS >= FMS_CUT_300K), and passes the +90k price cap.
+        budget (FMS >= FMS_CUT_ACCUM_MID), and passes the +90k price cap.
         Limited by remaining_spots. LIQUIDATING stop-sells are handled by
         ``_rescue_liquidating_above_exit`` (FMS >= 0.75), not this path.
         """

@@ -85,7 +85,7 @@ def test_strategy_skips_buy_when_absolute_cut_puts_name_in_hold_band() -> None:
     news = [f"N{i}" for i in range(1, 6)]
     frames = {t: _ohlcv([px] * 60) for t in held + news}
     day = frames["H1"].index[-1]
-    # H9 in hold band; others above 200k/300k cuts so buys still emit for them.
+    # H9 in hold band; others above the 4.5 / 7.5 cuts so buys still emit for them.
     scores = {f"H{i}": 8.0 for i in range(1, 9)}
     scores["H9"] = 3.0
     scores.update({f"N{i}": 9.0 - 0.1 * i for i in range(1, 6)})
