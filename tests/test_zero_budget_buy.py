@@ -147,7 +147,7 @@ def test_execute_orders_still_allows_one_share_within_budget_plus_90k() -> None:
         "PRICEY.KS",
         SignalType.BUY,
         0,
-        target_value=200_000.0,
+        target_value=300_000.0,
         reason="CAP_ONE_SHARE",
     )
     bt.execute_orders([order], day)

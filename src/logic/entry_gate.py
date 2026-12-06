@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from typing import Any, Dict, Mapping, Optional, Sequence
 
 import numpy as np
@@ -24,11 +24,12 @@ GATE_HIT_PROXY = "gate_hit_proxy"
 GATE_VOL_CAP = "gate_vol_cap"
 GATE_STALE_JUMP = "gate_stale_jump"
 
-# Promoted EQ T2 winner (session eq_t2_gate / Gate C holdout 2022H2).
-PRODUCTION_ENTRY_GATE_ID = GATE_VOL_CAP
-PRODUCTION_ENTRY_GATE_PARAMS: Dict[str, float] = {"max_vol20": 0.45}
+# Production Score B off (v1.16.0). Lab may still inject GATE_VOL_CAP.
+# Historical EQ T2 winner (eq_t2_gate / Gate C holdout 2022H2) kept as lab option.
+PRODUCTION_ENTRY_GATE_ID = GATE_NONE
+PRODUCTION_ENTRY_GATE_PARAMS: Dict[str, float] = {}
 PRODUCTION_ENTRY_GATE_SESSION = "eq_t2_gate"
-PRODUCTION_ENTRY_GATE_FINGERPRINT = "147cd4400f643b29"
+PRODUCTION_ENTRY_GATE_FINGERPRINT = "af0b1b0724d25e40"  # gate_none|[]
 
 T2_GATE_ORDER: Sequence[str] = (
     GATE_TAIL,

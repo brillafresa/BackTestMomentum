@@ -72,8 +72,8 @@ def _uptrend(n: int = 80, last: float | None = None) -> pd.DataFrame:
 # --- F1 ---
 
 
-def test_small_lot_sell_progresses_when_one_share_above_200k() -> None:
-    df = _ohlcv([250_000.0] * 10, start="2024-06-03")
+def test_small_lot_sell_progresses_when_one_share_above_500k() -> None:
+    df = _ohlcv([550_000.0] * 10, start="2024-06-03")
     day = df.index[-1]
     storage = MemStorage({"PX.KS": df})
     bt = Backtester(
@@ -87,15 +87,15 @@ def test_small_lot_sell_progresses_when_one_share_above_200k() -> None:
     bt.positions["PX.KS"] = Position(
         "PX.KS",
         shares=2,
-        avg_price=250_000.0,
-        total_invested=500_000.0,
+        avg_price=550_000.0,
+        total_invested=1_100_000.0,
         status=PositionStatus.LIQUIDATING,
-        liquidation_start_total_val=500_000.0,
+        liquidation_start_total_val=1_100_000.0,
         liquidation_start_shares=2,
     )
     bt.reset_daily_events()
     bt.execute_orders(
-        [Order("PX.KS", SignalType.SELL, 0, target_value=200_000.0)], day
+        [Order("PX.KS", SignalType.SELL, 0, target_value=500_000.0)], day
     )
     assert bt.positions["PX.KS"].shares == 1
 
@@ -105,7 +105,7 @@ def test_small_lot_sell_progresses_when_one_share_above_200k() -> None:
 
 def test_fms_penalty_never_gets_positive_budget() -> None:
     engine = StrategyEngine()
-    # High FMS would be 300k without Tradeable guard
+    # High FMS would be 500k without Tradeable guard
     fms = pd.DataFrame(
         {
             "FMS": {"DEAD": 9.0, **{f"U{i}": 8.0 for i in range(2, 12)}},

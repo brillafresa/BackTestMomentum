@@ -78,8 +78,8 @@ def _accum(ticker: str, shares: int = 10, avg: float = 50.0) -> Position:
 # --- §4 large lot / start-value freeze ---
 
 
-def test_large_lot_sells_at_least_one_share_when_start_shares_lt_20():
-    """Doc: 1/20 of start shares daily; must progress even if shares < 20."""
+def test_large_lot_sells_at_least_one_share_when_start_shares_lt_10():
+    """Doc: 1/10 of start shares daily; must progress even if shares < 10."""
     engine = StrategyEngine()
     df = _flat(60, 200_000.0)  # 10 shares → 2M KRW large
     day = df.index[-1]
@@ -103,7 +103,7 @@ def test_large_lot_sells_at_least_one_share_when_start_shares_lt_20():
 
 
 def test_liquidation_size_mode_frozen_at_start_not_current_mark():
-    """Once large at conversion, stay on 1/20-shares path even if mark falls ≤ 1M."""
+    """Once large at conversion, stay on 1/10-shares path even if mark falls ≤ 1M."""
     engine = StrategyEngine()
     # Mark now 80k * 10 = 800k (would look “small”), but start was 2M large
     df = _flat(60, 80_000.0)
@@ -130,7 +130,7 @@ def test_liquidation_size_mode_frozen_at_start_not_current_mark():
     ]
     assert sells, "Frozen-large path must schedule a next-open sell"
     assert sells[0].target_value is None
-    assert sells[0].quantity == 5  # 100/20
+    assert sells[0].quantity == 10  # 100/10
 
 
 def test_newly_force_liquidated_not_rescued_same_day():
@@ -278,7 +278,7 @@ def test_rescue_not_gated_on_top20_or_slot():
 
 
 def test_rescue_then_accum_budget_tiers():
-    """After FMS≥1.5 rescue, §3.B cuts size buys (5.0→200k, 9.0→300k)."""
+    """After FMS≥1.5 rescue, §3.B cuts size buys (5.0→300k, 9.0→500k)."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -306,7 +306,7 @@ def test_rescue_then_accum_budget_tiers():
     )
     assert pos5.status == PositionStatus.ACCUMULATING
     buys5 = [o for o in orders5 if o.signal_type == SignalType.BUY and o.ticker == "T5"]
-    assert buys5 and buys5[0].target_value == 200_000.0
+    assert buys5 and buys5[0].target_value == 300_000.0
 
     pos9 = _liq("T9")
     orders9 = engine.get_orders(
@@ -314,7 +314,7 @@ def test_rescue_then_accum_budget_tiers():
     )
     assert pos9.status == PositionStatus.ACCUMULATING
     buys9 = [o for o in orders9 if o.signal_type == SignalType.BUY and o.ticker == "T9"]
-    assert buys9 and buys9[0].target_value == 300_000.0
+    assert buys9 and buys9[0].target_value == 500_000.0
 
 
 def test_rescue_ignores_tradeable_but_budget_respects_it():

@@ -1,15 +1,29 @@
-"""Entry gate pure-function harness (no network)."""
+"""
+Harness: entry-gate pure functions + production default (isolation).
+
+Purpose
+-------
+- ``gate_none`` always admits.
+- Lab gates (tail / soft score / ``gate_vol_cap``) still enforce thresholds.
+- Production ``EntryGateConfig.production()`` is ``gate_none`` (v1.16.0).
+
+How to run
+----------
+From repo root (no network / no DataFetcher)::
+
+    python -m pytest tests/test_entry_gate.py -q
+"""
 
 from __future__ import annotations
 
 import pandas as pd
 
 from src.logic.entry_gate import (
-    GATE_CHOP,
     GATE_NONE,
     GATE_SOFT_SCORE,
     GATE_TAIL,
     GATE_VOL_CAP,
+    PRODUCTION_ENTRY_GATE_FINGERPRINT,
     EntryGateConfig,
     apply_gate_mask,
     linear_risk_score,
@@ -60,15 +74,17 @@ def test_soft_score_and_mask() -> None:
     assert bool(mask.loc["RISKY"]) is False
 
 
-def test_production_entry_gate_fingerprint() -> None:
+def test_production_entry_gate_is_gate_none() -> None:
     cfg = EntryGateConfig.production()
-    assert cfg.gate_id == GATE_VOL_CAP
-    assert cfg.fingerprint() == "147cd4400f643b29"
+    assert cfg.gate_id == GATE_NONE
+    assert cfg.params == {}
     assert cfg.to_meta()["entry_gate_is_production"] is True
+    assert cfg.to_meta()["entry_gate_active"] is False
+    assert cfg.fingerprint() == PRODUCTION_ENTRY_GATE_FINGERPRINT
 
 
-def test_missing_vol_column_does_not_block() -> None:
-    # Harness FMS frames without Vol20_Ann must still admit (col default 0).
+def test_lab_vol_cap_still_blocks_high_vol() -> None:
+    # Lab/experimental gate remains available; production no longer uses it.
     assert passes_entry_gate({}, GATE_VOL_CAP, {"max_vol20": 0.45})
     assert not passes_entry_gate(
         {"Vol20_Ann": 0.9}, GATE_VOL_CAP, {"max_vol20": 0.45}

@@ -5,7 +5,7 @@ Authoritative project rules for tools and AI: **`.cursorrules`**. Verification p
 - **Harness**: `python scripts/setup_mock_universe.py` → `python scripts/run_harness_smoke.py` or `python -m pytest tests/ -q` (no network / no `DataFetcher`).
 - **FMS calibration protocol**: `docs/FMS_CALIBRATION.md` (L1–L3 ranking lab, budgets, gates, purge, Momentum handoff under `exports/fms_handoff/`). **Never edit Momentum upstream during FMS/EQ epics.**
 - **What is actually live vs lab-only**: `docs/PRODUCTION_BASELINE.md` (read this before treating any `logs/fms_lab/` session as shipped).
-- **Entry-quality protocol (post L1–L3)**: `docs/ENTRY_QUALITY_EXHAUSTIVE.md`. Production Score B = `gate_vol_cap` (`Vol20_Ann > 0.45` blocks **new** admits only). Code: `src/logic/entry_gate.py`. Handoff: `exports/fms_handoff/eq_t2_gate/`.
+- **Entry-quality protocol (post L1–L3)**: `docs/ENTRY_QUALITY_EXHAUSTIVE.md`. Production Score B = **`gate_none`** (v1.16.0; lab may inject `gate_vol_cap`). Code: `src/logic/entry_gate.py`. Handoff (historical): `exports/fms_handoff/eq_t2_gate/`.
 - **Version**: `src/metadata.py` → `APP_VERSION`. When bumping, also update the badge in `README.md`, add a `CHANGELOG.md` entry, and confirm `src/dashboard/app.py` still imports `APP_VERSION` for the UI title.
 - **US master tickers**: `build_universe.bat` or `python -m src.data.us_listed_universe -o universe\screened_universe.csv`.
 - **Caches & outputs**: `data/` (Parquet OHLCV) and `logs/` are gitignored; see `logs/README.md`. Lab JSON under `logs/fms_lab/` is local-only. Harness fixtures: `tests/fixtures/` (regenerable).
@@ -20,16 +20,16 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 
 | Area | What it protects | How to verify |
 |------|------------------|---------------|
-| ACCUM budget absolute cuts | `_get_target_value` FMS ≥7.5→300k / ≥4.5→200k / else 0 (+Tradeable) | `pytest tests/test_accum_budget_tiers.py -q` |
+| ACCUM budget absolute cuts | `_get_target_value` FMS ≥7.5→500k / ≥4.5→300k / else 0 (+Tradeable) | `pytest tests/test_accum_budget_tiers.py -q` |
 | Trend exit FMS&lt;1.5 | Priority-2 ACCUM→LIQUIDATING | `pytest tests/test_trend_exit_gate.py -q` |
 | Liquidity Group 2 | FMS bottom-half ACCUM × Day-T mark KRW ascending | `pytest tests/test_force_liquidate_group2.py -q` |
 | Tradeable / Filter_Status (MED3 rules) | Momentum v5.1.0 schema; pure FMS; MED3 downside | `pytest tests/test_tradeability_med3.py -q` |
-| New-entry Top20 + entry gate | Combined FMS rank + `gate_vol_cap` | `test_new_entry_top20.py`, `test_entry_gate.py`, `test_strategy_entry_gate.py` |
-| Hard / trailing stops | −12% hard; prior-day 3d Close median trail HWM | `test_trailing_stop_hwm.py`, `test_strategy_doc_parity.py` |
+| New-entry Top20 + entry gate | Combined FMS rank; production `gate_none`; lab `gate_vol_cap` | `test_new_entry_top20.py`, `test_entry_gate.py`, `test_strategy_entry_gate.py` |
+| Hard / trailing stops | −12% hard; prior-day 3d Close median trail HWM; full trail frees slot | `test_trailing_stop_hwm.py`, `test_strategy_doc_parity.py`, `test_backtest_validity.py` |
 | Zero-budget BUY guard | `tv<=0` must not emit/fill 1-share (+90k) buys | `test_zero_budget_buy.py` |
 | Audit parity pack | slots/hard-stop, Group1 all-ACCUM, SELL≥1, −999, rescue pending, trail post-entry | `test_audit_parity_fixes.py` |
 | Rescue P2-only FMS≥1.5 | trend_exit LIQ→ACCUM; P3 force_liquidity never; then §3.B cuts | `test_strategy_doc_parity.py`, `test_trend_exit_gate.py` |
-| Doc parity / FX / holidays | Liquidation slices, T+1, trail activation, pending cancel | `test_strategy_doc_parity.py`, `test_backtest_validity.py` |
+| Doc parity / FX / holidays | Liquidation 500k / 1/10, T+1, trail activation, pending cancel | `test_strategy_doc_parity.py`, `test_backtest_validity.py` |
 | FMS v5 `alive_pullback` | Frozen params, golden, reference-invariance | `test_fms_alive_pullback.py`, `test_fms_params_inject.py` |
 | FMS lab / L2–L3 formulas | Session budgets, panel smoke, formula finite scores | `test_fms_lab_smoke.py`, `test_fms_l2_formulas.py`, `test_fms_l3_formulas.py` |
 | Entry autopsy | Hard≤30d vs survivor feature deltas | `test_fms_entry_autopsy.py` + `scripts/fms_entry_autopsy.py` |
@@ -37,6 +37,8 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 | FMS panel coverage / sim floor | No coverage eject; MC ≥ `MIN_BACKTEST_START` | `pytest tests/test_fms_panel_coverage.py -q` |
 | End-of-run chart snapshots | growth + portfolio HTML/PNG under `logs/chart_snapshots/` | `pytest tests/test_chart_export.py -q` |
 | E2E smoke (mock) | Mini backtest without API | `scripts/setup_mock_universe.py` then `scripts/run_harness_smoke.py` |
+
+**2026-12-06 (v1.16.0):** ACCUM budgets 500k/300k; liquidation 500k/day or 1/10 shares; production entry gate → `gate_none`; trailing full exit frees ACCUM slot (position still deleted at shares==0). Harnesses: `test_accum_budget_tiers`, `test_strategy_doc_parity`, `test_entry_gate`, `test_strategy_entry_gate`, `test_backtest_validity`.
 
 **2026-12-05 (v1.15.6):** After each MC turn, export growth + portfolio charts to `logs/chart_snapshots/<sim>/run_N/` (HTML always; PNG via kaleido). How verified: mock history → HTML files; empty noop. Harness: `test_chart_export.py`.
 

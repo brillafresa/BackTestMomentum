@@ -13,7 +13,7 @@ All business logic must be verifiable **without** live market data or external A
 | Engine | `src/engine/backtester.py`, `src/engine/monte_carlo.py` | Inject Mock `StorageManager` (or in-memory store) + Mock FX. No yfinance. |
 | Data I/O | `src/data/fetcher.py`, live `load_fx_for_fms()`, remote universe builds | **Out of harness scope.** Integration only after logic/engine pass harness. |
 
-**Hard rule:** A change to strategy (incl. **absolute FMS budget cuts** 7.5/4.5/1.5, **FMS&lt;1.5 trend exit**, **Rescue P2-only FMS≥1.5 stop-sells**, **Tradeable gates**, **hard/trailing stops**, **slot/liquidity force-liquidate**, **value-based fills**), FMS (incl. **pure score + Tradeable/Filter_Status**, **panel harmonize / coverage policy**), universe filtering, entry gate, sim calendar bounds (`MIN_BACKTEST_START`), or the day-by-day backtester loop is incomplete until a harness run proves the behavior with isolated Mock data.
+**Hard rule:** A change to strategy (incl. **absolute FMS budget cuts** 7.5→500k / 4.5→300k / 1.5 exit, **FMS&lt;1.5 trend exit**, **Rescue P2-only FMS≥1.5 stop-sells**, **Tradeable gates**, **hard/trailing stops**, **slot/liquidity force-liquidate**, **liq pace 500k / 1/10**, **value-based fills**), FMS (incl. **pure score + Tradeable/Filter_Status**, **panel harmonize / coverage policy**), universe filtering, entry gate (`gate_none` production), sim calendar bounds (`MIN_BACKTEST_START`), or the day-by-day backtester loop is incomplete until a harness run proves the behavior with isolated Mock data.
 
 ## 2. Harness-Before-Code
 
@@ -61,7 +61,7 @@ python scripts/run_harness_smoke.py
 # Pytest isolation suite
 python -m pytest tests/ -q
 
-# Targeted: FMS ACCUM absolute cuts (7.5 → 300k / 4.5 → 200k / else 0)
+# Targeted: FMS ACCUM absolute cuts (7.5 → 500k / 4.5 → 300k / else 0)
 python -m pytest tests/test_accum_budget_tiers.py -q
 
 # Targeted: Priority-2 trend exit (FMS < 1.5)
@@ -87,6 +87,12 @@ python -m pytest tests/test_zero_budget_buy.py -q
 
 # Targeted: audit parity (slots / Group1 / SELL≥1 / −999 / rescue pending)
 python -m pytest tests/test_audit_parity_fixes.py -q
+
+# Targeted: production entry gate off + lab vol-cap injectable
+python -m pytest tests/test_entry_gate.py tests/test_strategy_entry_gate.py -q
+
+# Targeted: liquidation pace (500k / 1/10) + full-exit lifecycle
+python -m pytest tests/test_strategy_doc_parity.py tests/test_backtest_validity.py -q
 ```
 
 ## 6. Definition of Done

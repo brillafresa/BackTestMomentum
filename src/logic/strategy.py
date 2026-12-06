@@ -66,9 +66,13 @@ class StrategyEngine:
     # (ACCUMULATING ∪ same-day admits ∪ candidate).
     NEW_ENTRY_RANK_LIMIT = 20
     # Absolute FMS cuts (Momentum UI 적립/편출 — config FMS_ACTION_CUT_*)
-    FMS_CUT_300K = 7.5
-    FMS_CUT_200K = 4.5
+    FMS_CUT_500K = 7.5
+    FMS_CUT_300K = 4.5
     FMS_CUT_EXIT = 1.5
+    ACCUM_BUDGET_HIGH = 500_000.0
+    ACCUM_BUDGET_MID = 300_000.0
+    LIQ_SMALL_DAILY_KRW = 500_000.0
+    LIQ_LARGE_SLICE_DAYS = 10
     # Intraday risk (STRATEGY_DESCRIPTION §3.C)
     HARD_STOP_MULT = 0.88  # −12% vs avg
     TRAIL_ACTIVATION_MULT = 1.07  # +7% vs avg
@@ -81,7 +85,7 @@ class StrategyEngine:
         entry_gate: Optional[EntryGateConfig] = None,
     ):
         self.max_positions = max_positions
-        # None → production EQ gate; pass EntryGateConfig(GATE_NONE) to disable.
+        # None → production gate (gate_none as of v1.16.0); inject GATE_VOL_CAP for lab.
         self.entry_gate = (
             entry_gate if entry_gate is not None else EntryGateConfig.production()
         )
@@ -133,7 +137,7 @@ class StrategyEngine:
         Priority-2 (trend_exit) LIQUIDATING only: FMS >= 1.5 → stop sells
         (→ ACCUMULATING). Priority-3 force_liquidity never auto-rescues.
         Not Top20 / slot / vol gated. Same-day newly_liquidating excluded.
-        Subsequent §3.B absolute cuts decide 0 / 200k / 300k buys.
+        Subsequent §3.B absolute cuts decide 0 / 300k / 500k buys.
         """
         closed = set(positions_to_close_intraday)
         for ticker, p in positions.items():
@@ -249,8 +253,8 @@ class StrategyEngine:
         - non-finite FMS → 0
         - FMS < 1.5 → 0 (편출 handled by trend-exit gate)
         - Tradeable == False → 0 (적립중단)
-        - FMS >= 7.5 → 300,000
-        - FMS >= 4.5 → 200,000
+        - FMS >= 7.5 → 500,000
+        - FMS >= 4.5 → 300,000
         - else → 0 (적립중단)
         """
         del accumulating_tickers  # absolute cuts; keep kwarg for callers
@@ -264,10 +268,10 @@ class StrategyEngine:
             return 0.0
         if not is_tradeable_in_frame(universe_fms, ticker):
             return 0.0
+        if fms_val >= self.FMS_CUT_500K:
+            return self.ACCUM_BUDGET_HIGH
         if fms_val >= self.FMS_CUT_300K:
-            return 300_000.0
-        if fms_val >= self.FMS_CUT_200K:
-            return 200_000.0
+            return self.ACCUM_BUDGET_MID
         return 0.0
 
     def _fx(
@@ -313,7 +317,7 @@ class StrategyEngine:
         Admit unheld names in FMS order when the candidate ranks within
         NEW_ENTRY_RANK_LIMIT among (current ACCUMULATING + same-day admits +
         candidate), is Tradeable, passes the entry gate, has positive buy
-        budget (FMS >= FMS_CUT_200K), and passes the +90k price cap.
+        budget (FMS >= FMS_CUT_300K), and passes the +90k price cap.
         Limited by remaining_spots. LIQUIDATING stop-sells are handled by
         ``_rescue_liquidating_above_exit`` (FMS >= 1.5), not this path.
         """
@@ -468,6 +472,9 @@ class StrategyEngine:
                                     )
                                 )
                                 blocked_from_buy.add(p.ticker)
+                                # Full exit (e.g. 1-share trail) frees ACCUM slot same day.
+                                if qty_to_sell >= p.shares:
+                                    positions_to_close_intraday.append(p.ticker)
                                 intraday_proceeds_krw += self._krw_value(
                                     p.ticker,
                                     qty_to_sell,
@@ -571,11 +578,14 @@ class StrategyEngine:
 
                 proceeds = 0.0
                 if start_val <= 1_000_000:
-                    # Small: 200k slice (engine may sell 1 share if Open > 200k)
-                    proceeds = curr_val if curr_val < 200_000 else 200_000.0
+                    # Small: 500k slice (engine may sell 1 share if Open > target)
+                    small = self.LIQ_SMALL_DAILY_KRW
+                    proceeds = curr_val if curr_val < small else small
                 else:
-                    # Large: match scheduled ceil(start_shares/20) × Day-T mark
-                    daily_qty = max(1, int(np.ceil(start_shares / 20.0)))
+                    # Large: match scheduled ceil(start_shares/10) × Day-T mark
+                    daily_qty = max(
+                        1, int(np.ceil(start_shares / float(self.LIQ_LARGE_SLICE_DAYS)))
+                    )
                     proceeds = self._krw_value(
                         ticker, daily_qty, curr_price, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
                     )
@@ -658,9 +668,12 @@ class StrategyEngine:
                 start_val = p.liquidation_start_total_val or curr_val
                 start_shares = p.liquidation_start_shares or p.shares
                 if start_val <= 1_000_000:
-                    proceeds = curr_val if curr_val < 200_000 else 200_000.0
+                    small = self.LIQ_SMALL_DAILY_KRW
+                    proceeds = curr_val if curr_val < small else small
                 else:
-                    daily_qty = max(1, int(np.ceil(start_shares / 20.0)))
+                    daily_qty = max(
+                        1, int(np.ceil(start_shares / float(self.LIQ_LARGE_SLICE_DAYS)))
+                    )
                     proceeds = self._krw_value(
                         tick, daily_qty, c["price"], date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
                     )
@@ -781,21 +794,25 @@ class StrategyEngine:
                 scheduled = False
                 
                 if start_val <= 1_000_000:
-                    if curr_val < 200_000:
-                        qty_to_sell = p.shares 
+                    small = self.LIQ_SMALL_DAILY_KRW
+                    if curr_val < small:
+                        qty_to_sell = p.shares
                     else:
-                         orders.append(Order(ticker, SignalType.SELL, 0, target_value=200_000.0))
-                         scheduled = True
+                        orders.append(
+                            Order(ticker, SignalType.SELL, 0, target_value=small)
+                        )
+                        scheduled = True
                 else:
                     start_shares = p.liquidation_start_shares or p.shares
-                    daily_qty = max(1, int(np.ceil(start_shares / 20.0)))
+                    days = self.LIQ_LARGE_SLICE_DAYS
+                    daily_qty = max(1, int(np.ceil(start_shares / float(days))))
                     qty_to_sell = min(daily_qty, p.shares)
-                    if p.liquidation_days_passed + 1 >= 20:
-                         qty_to_sell = p.shares
-                
+                    if p.liquidation_days_passed + 1 >= days:
+                        qty_to_sell = p.shares
+
                 if qty_to_sell > 0:
-                     orders.append(Order(ticker, SignalType.SELL, qty_to_sell))
-                     scheduled = True
+                    orders.append(Order(ticker, SignalType.SELL, qty_to_sell))
+                    scheduled = True
 
                 if scheduled:
                     p.liquidation_days_passed += 1

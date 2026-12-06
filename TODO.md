@@ -2,9 +2,10 @@
 
 Use the repository issue tracker for concrete tasks. This file is only a signpost so newcomers know where work is tracked.
 
-- No in-repo checklist is maintained here; see **CHANGELOG.md** for shipped work (latest: **v1.15.6** — end-of-run chart snapshots).
+- No in-repo checklist is maintained here; see **CHANGELOG.md** for shipped work (latest: **v1.16.0** — budgets 500k/300k, liq 500k/1/10, entry gate off).
 - Live vs lab axes: **docs/PRODUCTION_BASELINE.md**.
 - Verification policy: **HARNESS_RULES.md** (SSOT); AI project rules: **`.cursorrules`**; harness map: **DEVELOPMENT.md**.
+- v1.16.0 harness quick-check: `pytest tests/test_accum_budget_tiers.py tests/test_strategy_doc_parity.py tests/test_entry_gate.py tests/test_strategy_entry_gate.py tests/test_backtest_validity.py -q`
 - v1.15.6 harness quick-check: `pytest tests/test_chart_export.py -q`
 - v1.15.5 harness quick-check: `pytest tests/test_strategy_doc_parity.py tests/test_trend_exit_gate.py -q`
 - v1.15.0 harness quick-check: `pytest tests/test_accum_budget_tiers.py tests/test_trend_exit_gate.py tests/test_new_entry_top20.py -q`
@@ -15,6 +16,7 @@ Use the repository issue tracker for concrete tasks. This file is only a signpos
 
 | Version | Logic | Harness | How verified |
 |---------|-------|---------|--------------|
+| v1.16.0 | ACCUM 500k/300k; liq 500k / 1/10; gate_none; trail full-exit frees slot | `test_accum_budget_tiers`, `test_strategy_doc_parity`, `test_entry_gate`, `test_strategy_entry_gate`, `test_backtest_validity` | cut amounts; 100/10 qty; production admits high vol; hard-stop deletes; trail frees NEW |
 | v1.15.6 | End-of-run growth+portfolio chart snapshots | `test_chart_export` | HTML under chart_snapshots; empty history noop |
 | v1.15.5 | Rescue = P2 trend_exit only (+ FMS≥1.5); P3 never | `test_strategy_doc_parity`, `test_trend_exit_gate` | P3 stays LIQ at FMS=8; P2 rescues; reason stamped |
 | v1.15.4 | Rescue = FMS ≥ 1.5 stop-sells; then §3.B cuts | `test_strategy_doc_parity`, `test_new_entry_top20` | 0.9 LIQ; 2.0 ACCUM+0; 5/9→200k/300k; Tradeable=False→0 buy |

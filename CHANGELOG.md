@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.16.0] - 2026-12-06
+
+### Changed
+- **ACCUM daily budgets**: Absolute cuts now **≥7.5 → 500k**, **≥4.5 → 300k** (was 300k / 200k); hold / Tradeable=False still 0.
+- **Liquidation pace**: Small (≤1M KRW start) sells **500k**/day (was 200k); large sells **1/10** of start shares/day over ~10 days (was 1/20).
+- **Production entry gate**: Score B defaults to **`gate_none`** (removes `Vol20_Ann > 0.45` new-entry filter). Lab may still inject `gate_vol_cap`.
+- **Trailing full exit**: When trail qty covers all shares, ticker joins `positions_to_close_intraday` so ACCUM slots free same day (position still deleted on fill at shares==0 — no ghost LIQUIDATING).
+
+### Verification (harness)
+- Budgets / rescue tiers: `python -m pytest tests/test_accum_budget_tiers.py tests/test_strategy_doc_parity.py -q`
+- Entry gate off + lab vol-cap: `python -m pytest tests/test_entry_gate.py tests/test_strategy_entry_gate.py -q`
+- Liq pace / full-exit lifecycle: `python -m pytest tests/test_strategy_doc_parity.py tests/test_backtest_validity.py tests/test_audit_parity_fixes.py -q`
+- Full isolation: `python -m pytest tests/ -q` then `python scripts/run_harness_smoke.py`
+
 ## [v1.15.6] - 2026-12-05
 
 ### Added

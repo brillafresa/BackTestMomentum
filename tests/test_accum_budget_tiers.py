@@ -4,7 +4,7 @@ Harness: daily ACCUM buy budgets by absolute FMS cuts (Momentum UI parity).
 Purpose
 -------
 Prove that ``StrategyEngine._get_target_value`` maps pure FMS (+ Tradeable)
-to 300k / 200k / 0 using the same cuts as Momentum ``classify_fms_action``
+to 500k / 300k / 0 using the same cuts as Momentum ``classify_fms_action``
 (7.5 / 4.5 / 1.5). Cohort rank / median is not used.
 
 How to run
@@ -15,8 +15,8 @@ From repo root (no network / no DataFetcher)::
 
 Contract
 --------
-- FMS >= 7.5 and Tradeable → 300,000 KRW
-- FMS >= 4.5 (and < 7.5) and Tradeable → 200,000 KRW
+- FMS >= 7.5 and Tradeable → 500,000 KRW
+- FMS >= 4.5 (and < 7.5) and Tradeable → 300,000 KRW
 - Else (incl. 1.5 <= FMS < 4.5, or Tradeable False with FMS >= 1.5) → 0
 - Missing / non-finite FMS → 0
 """
@@ -34,21 +34,21 @@ def _fms(scores: Dict[str, float]) -> pd.DataFrame:
     return pd.DataFrame({"FMS": scores}).sort_values("FMS", ascending=False)
 
 
-def test_absolute_cut_300k_at_and_above_7_5() -> None:
+def test_absolute_cut_500k_at_and_above_7_5() -> None:
     fms = _fms({"A": 7.5, "B": 8.0, "C": 7.49})
     engine = StrategyEngine()
     accum: Set[str] = {"A", "B", "C"}
-    assert engine._get_target_value("A", fms, accum) == 300_000.0
-    assert engine._get_target_value("B", fms, accum) == 300_000.0
-    assert engine._get_target_value("C", fms, accum) == 200_000.0
+    assert engine._get_target_value("A", fms, accum) == 500_000.0
+    assert engine._get_target_value("B", fms, accum) == 500_000.0
+    assert engine._get_target_value("C", fms, accum) == 300_000.0
 
 
-def test_absolute_cut_200k_band() -> None:
+def test_absolute_cut_300k_band() -> None:
     fms = _fms({"A": 4.5, "B": 6.0, "C": 4.49})
     engine = StrategyEngine()
     accum = set(fms.index)
-    assert engine._get_target_value("A", fms, accum) == 200_000.0
-    assert engine._get_target_value("B", fms, accum) == 200_000.0
+    assert engine._get_target_value("A", fms, accum) == 300_000.0
+    assert engine._get_target_value("B", fms, accum) == 300_000.0
     assert engine._get_target_value("C", fms, accum) == 0.0
 
 
@@ -59,13 +59,13 @@ def test_hold_band_and_below_exit_cut_get_zero_budget() -> None:
     assert engine._get_target_value("EXIT", fms, {"EXIT"}) == 0.0
 
 
-def test_non_tradeable_never_positive_budget_even_if_above_300k_cut() -> None:
+def test_non_tradeable_never_positive_budget_even_if_above_500k_cut() -> None:
     fms = _fms({"STRONG": 5.0, "DEAD": 9.0})
     fms["Tradeable"] = pd.Series({"STRONG": True, "DEAD": False})
     engine = StrategyEngine()
     assert engine._get_target_value("DEAD", fms, {"STRONG", "DEAD"}) == 0.0
     assert engine._get_target_value("DEAD", fms, {"DEAD"}) == 0.0
-    assert engine._get_target_value("STRONG", fms, {"STRONG", "DEAD"}) == 200_000.0
+    assert engine._get_target_value("STRONG", fms, {"STRONG", "DEAD"}) == 300_000.0
 
 
 def test_missing_fms_row_gets_zero() -> None:
@@ -83,5 +83,5 @@ def test_cohort_size_irrelevant_only_absolute_fms() -> None:
     accum = set(scores)
     engine = StrategyEngine()
     assert engine._get_target_value("WEAK", fms, accum) == 0.0
-    assert engine._get_target_value("MID", fms, accum) == 200_000.0
-    assert engine._get_target_value("U1", fms, accum) == 300_000.0
+    assert engine._get_target_value("MID", fms, accum) == 300_000.0
+    assert engine._get_target_value("U1", fms, accum) == 500_000.0

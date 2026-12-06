@@ -1,6 +1,6 @@
 # Production baseline (what is actually applied)
 
-**Last confirmed:** 2026-12-05 (v1.15.6: end-of-run chart snapshots under `logs/chart_snapshots/`).
+**Last confirmed:** 2026-12-06 (v1.16.0: ACCUM 500k/300k; liq 500k / 1/10; production entry gate off).
 
 This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab sessions under `logs/fms_lab/` are **experiments only** until Gate E promote.
 
@@ -8,7 +8,7 @@ This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab s
 
 | Axis | Value | SSOT |
 |------|--------|------|
-| App version | `v1.15.6` | [`src/metadata.py`](../src/metadata.py) |
+| App version | `v1.16.0` | [`src/metadata.py`](../src/metadata.py) |
 | End-of-run charts | growth + portfolio → `logs/chart_snapshots/<sim>/run_N/` | [`src/engine/chart_export.py`](../src/engine/chart_export.py) |
 | FMS panel harmonize | native as-of clip; **no coverage% drop** | [`src/logic/fms_indicators.py`](../src/logic/fms_indicators.py) `coverage=None` |
 | Min backtest start | FX floor 2016-11-17 + ~200 bdays ≈ **2017-08-24** | [`src/logic/sim_bounds.py`](../src/logic/sim_bounds.py) `MIN_BACKTEST_START` |
@@ -16,12 +16,13 @@ This file is the human checklist for “코드에 뭐가 켜져 있나”. Lab s
 | FMS params session | `cal_fms_20260730_190637` | same file `PRODUCTION_SESSION_ID` / `PRODUCTION_ALIVE_PULLBACK_PARAMS` |
 | Tradeability | `Tradeable` (bool) + `Filter_Status`; TR/prev_close>30% (63d); **MED3** downside <-7% ≥4/20d | [`src/logic/analysis.py`](../src/logic/analysis.py); version `tr_v4_tradeable_tr30_med3_dd07x4` |
 | New-entry rank | Top **20** (combined ACCUM ∪ admits ∪ candidate) **AND** `Tradeable` | [`src/logic/strategy.py`](../src/logic/strategy.py) `NEW_ENTRY_RANK_LIMIT` |
-| Daily ACCUM budgets | Absolute cuts: **≥7.5 → 300k**, **≥4.5 → 200k**, else **0**; `Tradeable=False` → 0 | strategy `FMS_CUT_*` / `_get_target_value` |
+| Daily ACCUM budgets | Absolute cuts: **≥7.5 → 500k**, **≥4.5 → 300k**, else **0**; `Tradeable=False` → 0 | strategy `FMS_CUT_*` / `_get_target_value` |
+| Liquidation pace | Small (≤1M): **500k**/day; Large: **1/10** of start shares/day | strategy `LIQ_SMALL_DAILY_KRW` / `LIQ_LARGE_SLICE_DAYS` |
 | Liquidity Group 2 | ACCUM FMS bottom half, Day-T mark KRW ascending (≤10/day with Group 1) | strategy liquidity block |
 | Entry cool-down | **off** (0) | no injectable; removed with R3 reject |
-| Entry gate (Score B) | **`gate_vol_cap`** (`Vol20_Ann > 0.45` skip new admits) | [`src/logic/entry_gate.py`](../src/logic/entry_gate.py) `EntryGateConfig.production()` |
+| Entry gate (Score B) | **`gate_none`** (vol cap off); lab may inject `gate_vol_cap` | [`src/logic/entry_gate.py`](../src/logic/entry_gate.py) `EntryGateConfig.production()` |
 | Hard stop | Low ≤ avg × **0.88** (−12%); fill `min(Open, stop)` | [`src/logic/strategy.py`](../src/logic/strategy.py) |
-| Trailing stop | Prior-day **3d Close median**; arm ≥ avg×1.07; trigger ≤ HWM×0.93; 50% sell; HWM reset to median | same; fields `highest_3d_median` / `reference_3d_median` |
+| Trailing stop | Prior-day **3d Close median**; arm ≥ avg×1.07; trigger ≤ HWM×0.93; 50% sell; HWM reset to median; full trail exit frees ACCUM slot | same; fields `highest_3d_median` / `reference_3d_median` |
 | Priority-2 trend exit | **FMS < 1.5** → LIQUIDATING | strategy `meets_trend_exit_gate` / `FMS_CUT_EXIT` |
 | Rescue | P2 `trend_exit` LIQUIDATING only when **FMS ≥ 1.5** → stop sells; P3 `force_liquidity` excluded; then §3.B cuts | `liquidation_reason` + `_rescue_liquidating_above_exit` |
 
@@ -33,6 +34,7 @@ EQ gate protocol: [`docs/ENTRY_QUALITY_EXHAUSTIVE.md`](ENTRY_QUALITY_EXHAUSTIVE.
 
 | Experiment | What it tried | Status |
 |------------|---------------|--------|
+| EQ T2 **`gate_vol_cap`** (`Vol20_Ann > 0.45`) | Score B new-admit filter (promoted v1.13.6) | **Off in production since v1.16.0** (`gate_none`); lab/handoff still available |
 | Reset **R1** Top20→Top10 | injectable `new_entry_rank_limit` | **Rejected** — code removed |
 | Reset **R2** bottom ACCUM→0 | injectable `bottom_bucket_krw` | **Rejected as injectable** — code removed; **v1.13.9** ships the same *policy* as fixed production (not an injectable) |
 | Reset **R3** 3d cool-down | injectable `entry_cooldown_days` | **Rejected** — code removed |
@@ -44,10 +46,10 @@ EQ gate protocol: [`docs/ENTRY_QUALITY_EXHAUSTIVE.md`](ENTRY_QUALITY_EXHAUSTIVE.
 ## How to verify quickly
 
 ```text
-python -c "from src.logic.fms_features import PRODUCTION_FORMULA_ID, PRODUCTION_SESSION_ID; from src.logic.entry_gate import EntryGateConfig; from src.logic.strategy import StrategyEngine; g=EntryGateConfig.production(); e=StrategyEngine; print(PRODUCTION_FORMULA_ID, PRODUCTION_SESSION_ID, g.gate_id, e.NEW_ENTRY_RANK_LIMIT, e.FMS_CUT_300K, e.FMS_CUT_200K, e.FMS_CUT_EXIT, e.HARD_STOP_MULT, e.TRAIL_MEDIAN_WINDOW)"
+python -c "from src.logic.fms_features import PRODUCTION_FORMULA_ID, PRODUCTION_SESSION_ID; from src.logic.entry_gate import EntryGateConfig; from src.logic.strategy import StrategyEngine; g=EntryGateConfig.production(); e=StrategyEngine; print(PRODUCTION_FORMULA_ID, PRODUCTION_SESSION_ID, g.gate_id, e.NEW_ENTRY_RANK_LIMIT, e.FMS_CUT_500K, e.FMS_CUT_300K, e.FMS_CUT_EXIT, e.ACCUM_BUDGET_HIGH, e.ACCUM_BUDGET_MID, e.LIQ_SMALL_DAILY_KRW, e.LIQ_LARGE_SLICE_DAYS, e.HARD_STOP_MULT, e.TRAIL_MEDIAN_WINDOW)"
 ```
 
-Expected: `alive_pullback_v5` · `cal_fms_20260730_190637` · `gate_vol_cap` · `20` · `7.5` · `4.5` · `1.5` · `0.88` · `3`.
+Expected: `alive_pullback_v5` · `cal_fms_20260730_190637` · `gate_none` · `20` · `7.5` · `4.5` · `1.5` · `500000` · `300000` · `500000` · `10` · `0.88` · `3`.
 
 Absolute budget cuts, trend exit, Group 2, stops, zero-budget, audit parity, Tradeable/MED3, panel coverage:
 

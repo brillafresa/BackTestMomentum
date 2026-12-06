@@ -1,19 +1,35 @@
 """
 Harness: backtest validity — FX cash, T vs T+1 accounting, holidays,
-slot replace, liquidity math, trailing rebuy, small-lot liquidation days.
+slot replace, liquidity math, trailing rebuy, full-exit lifecycle (v1.16.0).
+
+Purpose
+-------
+Prove engine accounting and position lifecycle without live data:
+- FX KRW cash debits, holiday fill deferral, same-day slot replace.
+- Hard-stop full exit deletes the position (no zero-share ACCUM ghost);
+  rebuy is new-entry only.
+- Trailing full exit (1-share) frees ACCUM slot same day via
+  ``positions_to_close_intraday``.
+
+How to run
+----------
+From repo root (no network / no DataFetcher)::
+
+    python -m pytest tests/test_backtest_validity.py -q
 """
 
 from __future__ import annotations
 
 from typing import Dict, List, Optional
 
-import numpy as np
 import pandas as pd
 import pytest
 
 from src.engine.backtester import Backtester
 from src.logic.currency import fx_rate_to_krw, has_bar_on, local_to_krw
+from src.logic.entry_gate import GATE_NONE, EntryGateConfig
 from src.logic.strategy import (
+    BuyLot,
     Order,
     Position,
     PositionStatus,
@@ -227,10 +243,10 @@ def test_hard_stop_proceeds_count_toward_liquidity():
     positions["KEEPME.KS"].ticker = "KEEPME.KS"
     data_map = {"STOPME.KS": df_stop, "KEEPME.KS": df_keep}
     fms = pd.DataFrame({"FMS": [8.0, 8.0]}, index=["STOPME.KS", "KEEPME.KS"])
-    # Scale hard-stop so proceeds cover KEEPME daily TV (FMS>0 / top ranks → up to 300k).
-    # 7000 * 50 open = 350_000 KRW proceeds > 300k need.
-    positions["STOPME.KS"].shares = 7000
-    positions["STOPME.KS"].total_invested = 200.0 * 7000
+    # Scale hard-stop so proceeds cover KEEPME daily TV (FMS≥7.5 → 500k).
+    # 11000 * 50 open = 550_000 KRW proceeds > 500k need.
+    positions["STOPME.KS"].shares = 11000
+    positions["STOPME.KS"].total_invested = 200.0 * 11000
 
     orders = engine.get_orders(
         day, positions, fms, data_map, cash_balance=0.0
@@ -357,3 +373,85 @@ def test_us_buy_debits_cash_in_krw():
     # After first open fill day, cash dropped by ~1.3M not ~1000
     day1_cash = bt.history[1]["cash"]
     assert day1_cash == pytest.approx(100_000_000.0 - 1_300_000.0, rel=0, abs=1.0)
+
+
+def test_hard_stop_full_exit_deletes_position_no_ghost_accum():
+    """Full hard-stop fill removes the ticker; rebuy is only via new-entry."""
+    closes = [100.0] * 60
+    df = _ohlcv(closes, start="2024-06-03")
+    day = df.index[-1]
+    df.loc[day, "Low"] = 50.0
+    df.loc[day, "Open"] = 55.0
+    storage = MemStorage({"DEAD.KS": df})
+    bt = Backtester(
+        start_date=day,
+        end_date=day,
+        initial_capital=1e9,
+        storage=storage,
+        seed_symbols=[],
+        write_snapshots=False,
+        entry_gate=EntryGateConfig(gate_id=GATE_NONE),
+    )
+    bt.positions["DEAD.KS"] = Position(
+        "DEAD.KS",
+        shares=10,
+        avg_price=100.0,
+        total_invested=1000.0,
+        highest_3d_median=100.0,
+        status=PositionStatus.ACCUMULATING,
+        lots=[BuyLot(df.index[0], 100.0, 10)],
+    )
+    engine = StrategyEngine(entry_gate=EntryGateConfig(gate_id=GATE_NONE))
+    fms = pd.DataFrame({"FMS": [5.0]}, index=["DEAD.KS"])
+    orders = engine.get_orders(
+        day, bt.positions, fms, {"DEAD.KS": df}, cash_balance=1e9
+    )
+    hard = [o for o in orders if "HARD_STOP" in o.reason]
+    assert hard
+    bt.reset_daily_events()
+    bt.execute_orders(hard, day)
+    assert "DEAD.KS" not in bt.positions
+
+    # Next cycle: unheld — only new-entry path can BUY (needs Top20 + tv>0).
+    # Alone with FMS 5.0 it is Top1; expect BUY via new-entry, not rescue.
+    orders2 = engine.get_orders(
+        day, bt.positions, fms, {"DEAD.KS": df}, cash_balance=1e9
+    )
+    buys = [o for o in orders2 if o.signal_type == SignalType.BUY and o.ticker == "DEAD.KS"]
+    assert buys, "Deleted name may re-enter only as unheld new-entry"
+
+
+def test_trailing_full_exit_frees_accum_slot_same_day():
+    """1-share trail full exit must free ACCUM slot (positions_to_close_intraday)."""
+    closes = [100.0, 102.0, 104.0, 106.0, 108.0, 110.0, 112.0, 114.0, 116.0, 118.0]
+    df_one = _ohlcv(closes, start="2024-06-03")
+    day = df_one.index[-1]
+    df_one.loc[day, "Low"] = 90.0
+    df_one.loc[day, "Open"] = 117.0
+    df_new = _ohlcv([50.0] * len(closes), start="2024-06-03")
+    engine = StrategyEngine(
+        max_positions=1, entry_gate=EntryGateConfig(gate_id=GATE_NONE)
+    )
+    positions = {
+        "ONE": Position(
+            "ONE",
+            shares=1,
+            avg_price=50.0,
+            total_invested=50.0,
+            highest_3d_median=120.0,
+            status=PositionStatus.ACCUMULATING,
+            lots=[BuyLot(df_one.index[0], 50.0, 1)],
+        )
+    }
+    fms = pd.DataFrame({"FMS": {"NEW": 80.0, "ONE": 1.0}})
+    orders = engine.get_orders(
+        day,
+        positions,
+        fms,
+        {"ONE": df_one, "NEW": df_new},
+        cash_balance=1e9,
+    )
+    trails = [o for o in orders if "TRAILING_STOP_HALF" in o.reason]
+    assert trails and trails[0].quantity == 1
+    buys = [o for o in orders if o.signal_type == SignalType.BUY and o.ticker == "NEW"]
+    assert buys, "Full trail exit must free slot for NEW same day"
