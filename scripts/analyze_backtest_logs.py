@@ -453,10 +453,6 @@ def equity_frame_from_snapshots(rows: List[Dict[str, Any]]) -> pd.DataFrame:
     return df
 
 
-def equity_frame_from_history(history: List[Dict[str, Any]]) -> pd.DataFrame:
-    return equity_frame_from_snapshots(history)
-
-
 def summarize_bucket(df: pd.DataFrame, event: str) -> Dict[str, Any]:
     sub = df[df["event"] == event].copy()
     n = len(sub)

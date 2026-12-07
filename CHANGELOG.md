@@ -4,6 +4,49 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.20.0] - 2026-12-07
+
+Stable baseline, as a forward change from v1.19.0 (no reset or commit restore). The v1.15.x strategy values come back; everything else added in v1.16.0–v1.19.0 stays.
+
+### Changed
+- **ACCUM daily budgets**: `FMS >= 7.5` (Tradeable) stays **300k**; `4.5 <= FMS < 7.5` (Tradeable) **500k → 200k** KRW; else 0. The +90k one-share cap follows: 390k (high tier) / 290k (mid tier).
+- **Trend exit / Rescue cut** `FMS_CUT_EXIT`: **0.75 → 1.5**. Exit when FMS < 1.5; Priority-2 Rescue when FMS ≥ 1.5. The 0.75 ≤ FMS < 1.5 band exits again.
+- **Liquidation pace**: small lot (start value ≤ 1M KRW) **500k → 200k**/day; large lot **1/10 → 1/20** of start shares/day (`LIQ_LARGE_SLICE_DAYS = 20`). The 1M small/large threshold is unchanged; `git show 4065fa4` (v1.15.6) vs `2f63a9c` (v1.16.0) confirms v1.16.0 never changed it.
+- `src/logic/strategy.py` comments and docstrings no longer cite Momentum `FMS_ACTION_CUT_*` / UI 적립·편출 (removed upstream in Momentum v5.3.0); the cuts are BackTest-owned. No logic change besides the constant values.
+- **`scripts/check_momentum_sync.py`** has two sections:
+  - `[Policy & Universe Sync]` (must match, else exit 1): local files vs `SOURCE.json` sha256, pinned commit vs local bytes, **new** Momentum `--momentum-ref` (default `HEAD`) vs pinned copies (upstream drift), curated L&I list. `SOURCE.json` stays pinned at `228710f`.
+  - `[FMS Logic Sync]` (watch): static score-contract comparison of Momentum `core/fms_features.py` / `core/indicators.py` vs BackTest. It checks the production identity constants, `PRODUCTION_ALIVE_PULLBACK_PARAMS` and `PRODUCTION_FMS_COLUMNS`, and requires strict AST equality (docstrings ignored) for the scorer and its in-module closure, the production feature helpers and the shared indicators. BackTest lab features are allowed only as additions: `_symbol_features` / `build_panel_feature_frame` must keep every Momentum statement in order, `FEATURE_DIRECTION` must be a superset, and lab keys stay out of production columns. The `score_production_fms_features` default path must use the production params. `harmonize_calendar` coverage is reported as `INFO: known intentional difference (v1.13.16)`. `DIVERGED (experimental)` is a warning by default and fails with `--strict-fms`.
+  - Removed the Momentum `config.FMS_ACTION_CUT_*` comparison, the `config.py` probe (replaced by `git rev-parse --verify`), and the `StrategyEngine` import.
+  - Momentum is still read only via `git show` + `ast`; nothing is executed or written.
+
+### Removed
+- `scripts/analyze_post_hardstop.py` (one-off read-only analysis, never committed) and its output `logs/post_hardstop_analysis.csv`. No references remain.
+- Dead code found by a repo-wide reference sweep over `src/`, `scripts/`, `tests/` and `.bat` files (each name occurred only at its definition):
+  - `scripts/purge_obsolete_backtests.py`: `KEEP_NAMES`. Never read, and it implied protection the purge logic does not need, because the purge only touches `snapshots/run_*`, `simulation_state.json` and `analysis/alpha_analysis_*.json`.
+  - `scripts/analyze_backtest_logs.py`: `equity_frame_from_history` (alias of `equity_frame_from_snapshots`).
+  - `scripts/calibrate_fms_l1.py`: `PARAM_KEYS`.
+- Unused imports: `local_to_krw` (`tests/test_backtest_validity.py`), `Set` (`purge_obsolete_backtests`), `copy` / `List` (`calibrate_fms_l1`), `Optional` / `SEED` (`fms_entry_autopsy`), `apply_gate_mask` (`eq_calibrate_dual`).
+- Kept on purpose: `src/logic/fms_*` and `src/logic/fms_lab/` (protected in this release; leftover imports in `fms_lab/panels.py` / `eq_session.py` are left for a separate lab cleanup), provenance IDs, Momentum-ported `align_bday_ffill`, FMS lab panel I/O helpers.
+
+### Docs
+- README "FMS parity with Momentum" no longer describes the retired v4 watchlist-relative Z-score reference batch; it now states the v5 absolute `alive_pullback` score and the two-section sync check. The universe section notes the HK mirror.
+
+### Unchanged
+- Constant names `FMS_CUT_ACCUM_HIGH/MID`, `ACCUM_BUDGET_HIGH/MID_FMS_KRW`; FMS cuts 7.5 / 4.5; production `gate_none`; hard −12%; trailing (3d median, +7% arm, −7% trigger, 50%); FIFO average price; snapshot schema; all `src/logic/fms_*`; L&I policy mirror and `policy_data/` (incl. `SOURCE.json`); `korean_universe.csv`; `UniverseSimulator` memoization; fixed-date run, registry, manifest, run controls, PID stop.
+
+### Impact
+- Results are not comparable with v1.16.0–v1.19.0. Trend exits fire more often than under the 0.75 cut, mid-tier names accumulate more slowly, and liquidations take longer (20 days for large lots).
+
+### Verification
+- Tests were updated first and confirmed failing (41 failed, 269 passed against v1.19.0 code), then green after the change.
+  - `test_accum_budget_tiers`: high 300k / mid 200k; exit 1.5, liquidation 200k and 20 days guarded; amount-free name guard kept.
+  - `test_trend_exit_cut` (renamed via `git mv` from `test_trend_exit_cut_075`): 1.4999 exits, 1.5 holds, Rescue ≥ 1.5, the former 0.75–1.5 band exits.
+  - `test_trend_exit_gate`: 1.5 boundary.
+  - `test_strategy_doc_parity`: Rescue then 5.0 → 200k / 9.0 → 300k; mid-tier cap 280k bought / 300k skipped; high tier 380k / 400k; large lot 100 start shares → 5/day.
+  - `test_audit_parity_fixes`: small-lot one-share progress at a 200k target (renamed without `500k`).
+  - New `test_momentum_sync_logic` (23 tests, synthetic sources): identical → IN SYNC; lab additions → IN SYNC; params / identity / scorer / closure-helper / feature-helper / statement edits → DIVERGED; `FEATURE_DIRECTION` superset; production default path; `harmonize_calendar` → INFO only; policy HEAD drift → MISMATCH (CSV CRLF ignored); no `FMS_ACTION_CUT` / `StrategyEngine` in the checker; missing repo → exit 2.
+- Final state: full pytest 310 passed; `scripts/run_harness_smoke.py` pass; `python scripts/check_momentum_sync.py` against sibling Momentum v5.3.0 (`5822192`) → both sections `IN SYNC`, exit 0 (also with `--strict-fms`).
+
 ## [v1.19.0] - 2026-12-07
 
 Experiment: invert the two daily ACCUM budget amounts (inverse pyramid, to soften chasing the highest FMS). Amounts only; no other strategy change.

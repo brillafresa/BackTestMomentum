@@ -4,13 +4,14 @@ Harness: STRATEGY_DESCRIPTION.md §§3–5 trading-rule parity (doc is SSOT).
 Purpose
 -------
 Lock liquidation slices, Rescue (Priority-2 trend-exit LIQUIDATING only:
-FMS ≥ 0.75 → stop installment sells; then §3.B cuts — NOT Top20-gated;
+FMS ≥ 1.5 → stop installment sells; then §3.B cuts — NOT Top20-gated;
 Priority-3 force-liq never auto-rescues), trailing activation, and related
 doc/code edges with Mock OHLCV/FMS only.
 
-v1.19.0 inverse tiers: Rescue then §3.B sizes FMS 5.0 → 500k and 9.0 → 300k;
-the +90k one-share price cap follows the tier budget (mid tier: 550k bought /
-600k skipped at FMS 5.0; high tier: 380k bought / 400k skipped at FMS 8.0).
+v1.20.0 baseline (v1.15.x restored): Rescue then §3.B sizes FMS 5.0 → 200k and
+9.0 → 300k; the +90k one-share price cap follows the tier budget (mid tier:
+280k bought / 300k skipped at FMS 5.0; high tier: 380k bought / 400k skipped
+at FMS 8.0). Liquidation: small 200k/day, large 1/20 of start shares/day.
 
 How to run
 ----------
@@ -81,7 +82,7 @@ def _accum(ticker: str, shares: int = 10, avg: float = 50.0) -> Position:
 
 
 def test_large_lot_sells_at_least_one_share_when_start_shares_lt_10():
-    """Doc: 1/10 of start shares daily; must progress even if shares < 10."""
+    """Doc: 1/20 of start shares daily; must progress even if shares < 20."""
     engine = StrategyEngine()
     df = _flat(60, 200_000.0)  # 10 shares → 2M KRW large
     day = df.index[-1]
@@ -105,7 +106,7 @@ def test_large_lot_sells_at_least_one_share_when_start_shares_lt_10():
 
 
 def test_liquidation_size_mode_frozen_at_start_not_current_mark():
-    """Once large at conversion, stay on 1/10-shares path even if mark falls ≤ 1M."""
+    """Once large at conversion, stay on 1/20-shares path even if mark falls ≤ 1M."""
     engine = StrategyEngine()
     # Mark now 80k * 10 = 800k (would look “small”), but start was 2M large
     df = _flat(60, 80_000.0)
@@ -132,11 +133,11 @@ def test_liquidation_size_mode_frozen_at_start_not_current_mark():
     ]
     assert sells, "Frozen-large path must schedule a next-open sell"
     assert sells[0].target_value is None
-    assert sells[0].quantity == 10  # 100/10
+    assert sells[0].quantity == 5  # ceil(100/20)
 
 
 def test_newly_force_liquidated_not_rescued_same_day():
-    """Priority-3 force-liquidate must not be undone by same-day FMS≥0.75 rescue."""
+    """Priority-3 force-liquidate must not be undone by same-day FMS≥1.5 rescue."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -163,7 +164,7 @@ def test_newly_force_liquidated_not_rescued_same_day():
 
 
 def test_priority3_force_liq_never_auto_rescued():
-    """Priority-3 LIQUIDATING stays selling even when FMS >= 0.75 next cycle."""
+    """Priority-3 LIQUIDATING stays selling even when FMS >= 1.5 next cycle."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -193,7 +194,7 @@ def test_priority3_force_liq_never_auto_rescued():
 
 
 def test_liquidating_below_exit_keeps_selling():
-    """FMS < 0.75 stays LIQUIDATING (installment sells continue)."""
+    """FMS < 1.5 stays LIQUIDATING (installment sells continue; 1.0 is below the cut)."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -212,7 +213,7 @@ def test_liquidating_below_exit_keeps_selling():
         liquidation_start_total_val=500.0,
         liquidation_reason=LIQ_REASON_TREND_EXIT,
     )
-    fms = pd.DataFrame({"FMS": [0.5]}, index=["WEAK.KS"])
+    fms = pd.DataFrame({"FMS": [1.0]}, index=["WEAK.KS"])
     orders = engine.get_orders(
         day, {"WEAK.KS": pos}, fms, {"WEAK.KS": flat}, cash_balance=1e9
     )
@@ -221,7 +222,7 @@ def test_liquidating_below_exit_keeps_selling():
 
 
 def test_liquidating_hold_band_stops_sells_without_buy():
-    """0.75 ≤ FMS < 4.5 → ACCUM (stop sells) + §3.B tv=0 (no BUY)."""
+    """1.5 ≤ FMS < 4.5 → ACCUM (stop sells) + §3.B tv=0 (no BUY)."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -250,7 +251,7 @@ def test_liquidating_hold_band_stops_sells_without_buy():
 
 
 def test_rescue_not_gated_on_top20_or_slot():
-    """FMS ≥ 0.75 stops sells even when ACCUM slots are full (not Top20 admit)."""
+    """FMS ≥ 1.5 stops sells even when ACCUM slots are full (not Top20 admit)."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -280,7 +281,7 @@ def test_rescue_not_gated_on_top20_or_slot():
 
 
 def test_rescue_then_accum_budget_tiers():
-    """After FMS≥0.75 rescue, §3.B cuts size buys (5.0→500k mid tier, 9.0→300k high tier)."""
+    """After FMS≥1.5 rescue, §3.B cuts size buys (5.0→200k mid tier, 9.0→300k high tier)."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -308,7 +309,7 @@ def test_rescue_then_accum_budget_tiers():
     )
     assert pos5.status == PositionStatus.ACCUMULATING
     buys5 = [o for o in orders5 if o.signal_type == SignalType.BUY and o.ticker == "T5"]
-    assert buys5 and buys5[0].target_value == 500_000.0
+    assert buys5 and buys5[0].target_value == 200_000.0
 
     pos9 = _liq("T9")
     orders9 = engine.get_orders(
@@ -320,7 +321,7 @@ def test_rescue_then_accum_budget_tiers():
 
 
 def test_rescue_ignores_tradeable_but_budget_respects_it():
-    """FMS≥0.75 + Tradeable=False → stop sells (ACCUM) but tv=0 (no BUY)."""
+    """FMS≥1.5 + Tradeable=False → stop sells (ACCUM) but tv=0 (no BUY)."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -460,16 +461,16 @@ def _buy_tickers_for_held(fms_value: float, price_krw: float) -> tuple:
 def test_price_above_budget_plus_90k_excluded_from_buy_capital_need():
     """Skip that day's buy (stay ACCUMULATING) — must not inflate cash-shortfall force path.
 
-    Mid FMS tier (4.5 <= FMS < 7.5) budget is 500k → cap 590k (v1.19.0).
+    Mid FMS tier (4.5 <= FMS < 7.5) budget is 200k → cap 290k (v1.20.0).
     """
-    buys, status = _buy_tickers_for_held(5.0, 600_000.0)  # > 500k + 90k
+    buys, status = _buy_tickers_for_held(5.0, 300_000.0)  # > 200k + 90k
     assert "EXP.KS" not in buys
     assert status == PositionStatus.ACCUMULATING
 
 
 def test_price_within_mid_tier_cap_is_bought():
-    """FMS 5.0 → 500k budget: a 550k share is within the +90k cap (590k)."""
-    buys, status = _buy_tickers_for_held(5.0, 550_000.0)
+    """FMS 5.0 → 200k budget: a 280k share is within the +90k cap (290k)."""
+    buys, status = _buy_tickers_for_held(5.0, 280_000.0)
     assert "EXP.KS" in buys
     assert status == PositionStatus.ACCUMULATING
 

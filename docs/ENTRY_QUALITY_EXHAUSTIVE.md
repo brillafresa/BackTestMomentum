@@ -14,7 +14,7 @@ Related code: `src/logic/entry_gate.py`, `src/logic/strategy.py`, `src/logic/fms
 |------|--------|
 | PRODUCTION FMS | `alive_pullback_v5` kept as Score A (rank / Top20 / sizing) |
 | PRODUCTION entry gate | **`gate_none`** (v1.16.0). Historical EQ T2 winner `gate_vol_cap` / `Vol20_Ann>0.45` is lab-injectable only — see `exports/fms_handoff/eq_t2_gate/` |
-| Top20 / −12% hard / Priority-2 / budgets | **Frozen** (budgets 500k/300k as of v1.16.0 — baseline SSOT; v1.19.0 deliberately inverted the two tiers to 300k/500k as an experiment) |
+| Top20 / −12% hard / Priority-2 / budgets | **Frozen** (v1.20.0 stable baseline: budgets 300k/200k, exit 1.5, liquidation 200k / 1/20 — restored from v1.15.x after the v1.16.0–v1.19.0 experiments) |
 | Free | Entry survival gate (lab), lab universe alignment, dual-score admit, new feature families (T3–T4) |
 | Forbidden | L1–L3 retry as-is; stop/budget/TopK grid search; `PRODUCTION_*` in-place overwrite; Momentum upstream edits |
 | Fold seal | `fold_seal_v1_2018-2023_holdout_2022H2` (same as FMS lab) |

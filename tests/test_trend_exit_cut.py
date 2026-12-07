@@ -1,16 +1,17 @@
 """
-Harness: Priority-2 trend exit cut 0.75 (Momentum v5.2.0, FMS_ACTION_CUT_EXIT).
+Harness: Priority-2 trend exit cut (v1.20.0 baseline: FMS < 1.5).
 
-- Exit (ACCUMULATING -> LIQUIDATING) only when finite FMS < 0.75 (exclusive).
-- Rescue (LIQUIDATING -> ACCUMULATING, trend_exit only) when FMS >= 0.75.
-- Budget cuts 7.5 / 4.5 unchanged. Hold band is 0.75 <= FMS < 4.5.
-- Old exit cut 1.5 and the 0.9 / 1.0 "exit" examples no longer trigger a trend exit.
+- Exit (ACCUMULATING -> LIQUIDATING) only when finite FMS < 1.5 (exclusive).
+- Rescue (LIQUIDATING -> ACCUMULATING, trend_exit only) when FMS >= 1.5.
+- Budget cuts 7.5 / 4.5 unchanged. Hold band is 1.5 <= FMS < 4.5.
+- v1.17.0–v1.19.0 used 0.75; the 0.75 <= FMS < 1.5 band now exits again
+  (v1.15.x baseline restored in v1.20.0).
 
 How to run
 ----------
 From repo root::
 
-    python -m pytest tests/test_trend_exit_cut_075.py -q
+    python -m pytest tests/test_trend_exit_cut.py -q
 """
 
 from __future__ import annotations
@@ -60,8 +61,8 @@ def _run(fms_val: float) -> Position:
     return pos
 
 
-def test_exit_cut_constant_is_075():
-    assert StrategyEngine.FMS_CUT_EXIT == 0.75
+def test_exit_cut_constant_is_1_5():
+    assert StrategyEngine.FMS_CUT_EXIT == 1.5
 
 
 def test_budget_cuts_unchanged():
@@ -69,14 +70,14 @@ def test_budget_cuts_unchanged():
     assert StrategyEngine.FMS_CUT_ACCUM_MID == 4.5
 
 
-@pytest.mark.parametrize("fms", [0.75, 0.9, 1.0, 1.5, 4.4])
-def test_hold_band_from_075_stays_accumulating(fms):
+@pytest.mark.parametrize("fms", [1.5, 2.0, 3.0, 4.4])
+def test_hold_band_from_1_5_stays_accumulating(fms):
     pos = _run(fms)
     assert pos.status == PositionStatus.ACCUMULATING
 
 
-@pytest.mark.parametrize("fms", [0.7499, 0.5, 0.0])
-def test_fms_below_075_triggers_trend_exit(fms):
+@pytest.mark.parametrize("fms", [1.4999, 1.0, 0.9, 0.75, 0.5, 0.0])
+def test_fms_below_1_5_triggers_trend_exit(fms):
     pos = _run(fms)
     assert pos.status == PositionStatus.LIQUIDATING
     assert pos.newly_liquidating is True
@@ -85,15 +86,17 @@ def test_fms_below_075_triggers_trend_exit(fms):
 
 def test_helper_boundaries_exclusive_exit_inclusive_rescue():
     engine = StrategyEngine()
-    just_below = pd.DataFrame({"FMS": [0.7499]}, index=["T"])
-    at_cut = pd.DataFrame({"FMS": [0.75]}, index=["T"])
+    just_below = pd.DataFrame({"FMS": [1.4999]}, index=["T"])
+    at_cut = pd.DataFrame({"FMS": [1.5]}, index=["T"])
     assert engine.meets_trend_exit_gate("T", just_below) is True
     assert engine.meets_trend_exit_gate("T", at_cut) is False
     assert engine.meets_rescue_gate("T", at_cut) is True
     assert engine.meets_rescue_gate("T", just_below) is False
 
 
-def test_old_cut_15_is_no_longer_exit():
+def test_former_075_band_exits_again():
+    """0.75 <= FMS < 1.5 was hold under v1.17.0–v1.19.0; it exits at the 1.5 baseline."""
     engine = StrategyEngine()
     fms_1_0 = pd.DataFrame({"FMS": [1.0]}, index=["T"])
-    assert engine.meets_trend_exit_gate("T", fms_1_0) is False
+    assert engine.meets_trend_exit_gate("T", fms_1_0) is True
+    assert engine.meets_rescue_gate("T", fms_1_0) is False

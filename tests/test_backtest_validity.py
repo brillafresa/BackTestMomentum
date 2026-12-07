@@ -26,7 +26,7 @@ import pandas as pd
 import pytest
 
 from src.engine.backtester import Backtester
-from src.logic.currency import fx_rate_to_krw, has_bar_on, local_to_krw
+from src.logic.currency import fx_rate_to_krw, has_bar_on
 from src.logic.entry_gate import GATE_NONE, EntryGateConfig
 from src.logic.strategy import (
     BuyLot,
@@ -96,7 +96,7 @@ def test_trailing_half_blocks_same_day_rebuy():
     df.loc[day, "Low"] = 90.0
     df.loc[day, "Open"] = 117.0
     df.loc[day, "Close"] = 95.0
-    # FMS >= 0.75 so Priority-2 trend exit does not fire; trail path under test.
+    # FMS >= 1.5 so Priority-2 trend exit does not fire; trail path under test.
     pos = Position(
         ticker="MOCKA",
         shares=100,
@@ -121,7 +121,7 @@ def test_trailing_half_blocks_same_day_rebuy():
 
 def test_small_liquidation_increments_days_passed():
     # Price ~100 → 5 shares = 500 KRW value if FX=1; use KR ticker.
-    # FMS < 0.75 so rescue gate cannot flip back to ACCUMULATING.
+    # FMS < 1.5 so rescue gate cannot flip back to ACCUMULATING.
     from src.logic.strategy import LIQ_REASON_TREND_EXIT
 
     closes = [100.0] * 59 + [50.0]

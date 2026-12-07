@@ -7,11 +7,10 @@ Does not modify Momentum upstream.
 from __future__ import annotations
 
 import argparse
-import copy
 import json
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 
 import numpy as np
 import pandas as pd
@@ -35,9 +34,6 @@ from src.logic.fms_lab.session import (  # noqa: E402
     LabSession,
     LAB_DIR,
 )
-
-
-PARAM_KEYS = list(PRODUCTION_ALIVE_PULLBACK_PARAMS.keys())
 
 
 def sample_params(

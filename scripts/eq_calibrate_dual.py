@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.logic.entry_gate import apply_gate_mask, linear_risk_score  # noqa: E402
+from src.logic.entry_gate import linear_risk_score  # noqa: E402
 from src.logic.fms_lab.eq_session import gate_b_prime, patch_session_budgets  # noqa: E402
 from src.logic.fms_lab.session import BudgetExceeded, LAB_DIR, LabSession  # noqa: E402
 

@@ -4,15 +4,13 @@ Harness: daily ACCUM buy budgets by absolute FMS cuts.
 Purpose
 -------
 Prove that ``StrategyEngine._get_target_value`` maps pure FMS (+ Tradeable)
-to the per-tier daily budget using the same FMS cuts as Momentum
-``classify_fms_action`` (7.5 / 4.5 / exit 0.75). Cohort rank / median is not
-used.
+to the per-tier daily budget using absolute FMS cuts (7.5 / 4.5, trend exit
+1.5). Cohort rank / median is not used.
 
-Since v1.19.0 the amounts are an experiment (inverse-pyramid: do not chase the
-highest FMS harder): the *high* FMS tier (>= 7.5) gets 300,000 KRW and the
-*mid* FMS tier (4.5 <= FMS < 7.5) gets 500,000 KRW. Amounts live in
-``ACCUM_BUDGET_*_FMS_KRW`` constants (tier-named, amount-free) so they can be
-tuned again without renaming anything.
+v1.20.0 baseline (v1.15.x amounts restored): the *high* FMS tier (>= 7.5)
+gets 300,000 KRW and the *mid* FMS tier (4.5 <= FMS < 7.5) gets 200,000 KRW.
+Amounts live in ``ACCUM_BUDGET_*_FMS_KRW`` constants (tier-named, amount-free)
+so they can be tuned without renaming anything.
 
 How to run
 ----------
@@ -23,11 +21,11 @@ From repo root (no network / no DataFetcher)::
 Contract
 --------
 - FMS >= 7.5 and Tradeable → 300,000 KRW (high FMS tier)
-- FMS >= 4.5 (and < 7.5) and Tradeable → 500,000 KRW (mid FMS tier)
-- Else (incl. 0.75 <= FMS < 4.5, or Tradeable False with FMS >= 0.75) → 0
+- FMS >= 4.5 (and < 7.5) and Tradeable → 200,000 KRW (mid FMS tier)
+- Else (incl. 1.5 <= FMS < 4.5, or Tradeable False with FMS >= 1.5) → 0
 - Missing / non-finite FMS → 0
-- Fixed items stay unchanged: FMS cuts 7.5 / 4.5 / 0.75, liquidation pace
-  (small 500k/day, large 1/10), hard/trailing stops, production gate_none.
+- Baseline guards: FMS cuts 7.5 / 4.5 / exit 1.5, liquidation pace
+  (small 200k/day, large 1/20), hard/trailing stops, production gate_none.
 """
 
 from __future__ import annotations
@@ -40,7 +38,7 @@ from src.logic.entry_gate import GATE_NONE, EntryGateConfig
 from src.logic.strategy import StrategyEngine
 
 HIGH_TIER_KRW = 300_000.0  # FMS >= 7.5
-MID_TIER_KRW = 500_000.0  # 4.5 <= FMS < 7.5
+MID_TIER_KRW = 200_000.0  # 4.5 <= FMS < 7.5
 
 
 def _fms(scores: Dict[str, float]) -> pd.DataFrame:
@@ -100,7 +98,7 @@ def test_cohort_size_irrelevant_only_absolute_fms() -> None:
     assert engine._get_target_value("U1", fms, accum) == HIGH_TIER_KRW
 
 
-# --- v1.19.0 constants / fixed-item guards ---
+# --- constants / baseline guards ---
 
 
 def test_tier_budget_constants_values() -> None:
@@ -122,10 +120,14 @@ def test_budget_constants_do_not_embed_amounts_in_names() -> None:
         assert not hasattr(StrategyEngine, legacy), legacy
 
 
-def test_fixed_items_unchanged_by_budget_inversion() -> None:
-    assert StrategyEngine.FMS_CUT_EXIT == 0.75
-    assert StrategyEngine.LIQ_SMALL_DAILY_KRW == 500_000.0
-    assert StrategyEngine.LIQ_LARGE_SLICE_DAYS == 10
+def test_baseline_exit_and_liquidation_pace() -> None:
+    """v1.20.0 restores the v1.15.x exit cut and liquidation pace."""
+    assert StrategyEngine.FMS_CUT_EXIT == 1.5
+    assert StrategyEngine.LIQ_SMALL_DAILY_KRW == 200_000.0
+    assert StrategyEngine.LIQ_LARGE_SLICE_DAYS == 20
+
+
+def test_fixed_items_unchanged() -> None:
     assert StrategyEngine.HARD_STOP_MULT == 0.88
     assert StrategyEngine.TRAIL_ACTIVATION_MULT == 1.07
     assert StrategyEngine.TRAIL_TRIGGER_MULT == 0.93

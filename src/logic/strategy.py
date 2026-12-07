@@ -42,7 +42,7 @@ class Position:
     liquidation_start_shares: int = 0
     liquidation_days_passed: int = 0
     newly_liquidating: bool = False
-    # ``trend_exit`` (P2) may Rescue on FMS>=0.75; ``force_liquidity`` (P3) never.
+    # ``trend_exit`` (P2) may Rescue on FMS>=1.5; ``force_liquidity`` (P3) never.
     liquidation_reason: str = ""
 
 class SignalType(Enum):
@@ -65,19 +65,19 @@ class StrategyEngine:
     # Combined-rank gate: candidate must be ≤ this FMS rank among
     # (ACCUMULATING ∪ same-day admits ∪ candidate).
     NEW_ENTRY_RANK_LIMIT = 20
-    # Absolute FMS cuts (Momentum UI 적립/편출 — config FMS_ACTION_CUT_*).
+    # Absolute FMS cuts (BackTest-owned; Momentum v5.3.0 has no action cuts).
     # Tier names only (no KRW amounts in identifiers): amounts below are tunable.
     FMS_CUT_ACCUM_HIGH = 7.5  # FMS >= this → high FMS tier
     FMS_CUT_ACCUM_MID = 4.5  # FMS >= this (and < HIGH) → mid FMS tier
-    # Trend-exit cut (Momentum FMS_ACTION_CUT_EXIT, v5.2.0: 1.5 -> 0.75). Exclusive: FMS < 0.75 exits.
-    FMS_CUT_EXIT = 0.75
-    # Daily ACCUM buy budget (KRW) per FMS tier. v1.19.0 experiment (inverse
-    # pyramid, softer chase of top FMS): high tier 300k, mid tier 500k.
-    # Intentionally differs from Momentum amounts; thresholds stay in sync.
+    # Trend-exit cut. Exclusive: FMS < 1.5 exits; Rescue at FMS >= 1.5.
+    FMS_CUT_EXIT = 1.5
+    # Daily ACCUM buy budget (KRW) per FMS tier: high tier 300k, mid tier 200k.
     ACCUM_BUDGET_HIGH_FMS_KRW = 300_000.0
-    ACCUM_BUDGET_MID_FMS_KRW = 500_000.0
-    LIQ_SMALL_DAILY_KRW = 500_000.0
-    LIQ_LARGE_SLICE_DAYS = 10
+    ACCUM_BUDGET_MID_FMS_KRW = 200_000.0
+    # Liquidation pace: small lot (start value <= 1M KRW) sells this much per
+    # day; large lot sells ceil(start_shares / LIQ_LARGE_SLICE_DAYS) per day.
+    LIQ_SMALL_DAILY_KRW = 200_000.0
+    LIQ_LARGE_SLICE_DAYS = 20
     # Intraday risk (STRATEGY_DESCRIPTION §3.C)
     HARD_STOP_MULT = 0.88  # −12% vs avg
     TRAIL_ACTIVATION_MULT = 1.07  # +7% vs avg
@@ -114,8 +114,8 @@ class StrategyEngine:
         self, ticker: str, universe_fms: pd.DataFrame
     ) -> bool:
         """
-        Priority-2 trend exit: finite pure FMS < FMS_CUT_EXIT (0.75).
-        Matches Momentum UI ``편출`` (Tradeable ignored).
+        Priority-2 trend exit: finite pure FMS < FMS_CUT_EXIT (1.5).
+        Tradeable is ignored.
         """
         fms_val = self._finite_fms(ticker, universe_fms)
         if fms_val is None:
@@ -125,7 +125,7 @@ class StrategyEngine:
     def meets_rescue_gate(
         self, ticker: str, universe_fms: pd.DataFrame
     ) -> bool:
-        """Stop installment sells when finite FMS >= FMS_CUT_EXIT (0.75)."""
+        """Stop installment sells when finite FMS >= FMS_CUT_EXIT (1.5)."""
         fms_val = self._finite_fms(ticker, universe_fms)
         if fms_val is None:
             return False
@@ -139,7 +139,7 @@ class StrategyEngine:
         positions_to_close_intraday: List[str],
     ) -> None:
         """
-        Priority-2 (trend_exit) LIQUIDATING only: FMS >= 0.75 → stop sells
+        Priority-2 (trend_exit) LIQUIDATING only: FMS >= 1.5 → stop sells
         (→ ACCUMULATING). Priority-3 force_liquidity never auto-rescues.
         Not Top20 / slot / vol gated. Same-day newly_liquidating excluded.
         Subsequent §3.B absolute cuts decide 0 / mid-tier / high-tier buys.
@@ -249,17 +249,17 @@ class StrategyEngine:
         accumulating_tickers: set,
     ) -> float:
         """
-        Daily buy budget (KRW) from absolute FMS cuts (Momentum UI 적립/편출).
+        Daily buy budget (KRW) from absolute FMS cuts.
 
         ``accumulating_tickers`` is accepted for call-site compatibility but
         unused — budget no longer depends on cohort rank / median.
 
-        Priority (mirrors ``classify_fms_action``):
+        Priority:
         - non-finite FMS → 0
-        - FMS < 0.75 → 0 (편출 handled by trend-exit gate)
+        - FMS < 1.5 → 0 (편출 handled by trend-exit gate)
         - Tradeable == False → 0 (적립중단)
-        - FMS >= 7.5 → 300,000 (``ACCUM_BUDGET_HIGH_FMS_KRW``, v1.19.0)
-        - FMS >= 4.5 → 500,000 (``ACCUM_BUDGET_MID_FMS_KRW``, v1.19.0)
+        - FMS >= 7.5 → 300,000 (``ACCUM_BUDGET_HIGH_FMS_KRW``)
+        - FMS >= 4.5 → 200,000 (``ACCUM_BUDGET_MID_FMS_KRW``)
         - else → 0 (적립중단)
         """
         del accumulating_tickers  # absolute cuts; keep kwarg for callers
@@ -314,7 +314,7 @@ class StrategyEngine:
         candidate), is Tradeable, passes the entry gate, has positive buy
         budget (FMS >= FMS_CUT_ACCUM_MID), and passes the +90k price cap.
         Limited by remaining_spots. LIQUIDATING stop-sells are handled by
-        ``_rescue_liquidating_above_exit`` (FMS >= 0.75), not this path.
+        ``_rescue_liquidating_above_exit`` (FMS >= 1.5), not this path.
         """
         if remaining_spots <= 0 or len(universe_fms) == 0:
             return buy_capital_needed
@@ -484,7 +484,7 @@ class StrategyEngine:
                         if prior_3d_median > p.highest_3d_median:
                             p.highest_3d_median = prior_3d_median
         
-        # Stop installment sells when FMS recovers to >= 0.75 (before §3.B budgets).
+        # Stop installment sells when FMS recovers to >= 1.5 (before §3.B budgets).
         self._rescue_liquidating_above_exit(
             positions,
             universe_fms,
@@ -573,11 +573,11 @@ class StrategyEngine:
 
                 proceeds = 0.0
                 if start_val <= 1_000_000:
-                    # Small: 500k slice (engine may sell 1 share if Open > target)
+                    # Small: daily KRW slice (engine may sell 1 share if Open > target)
                     small = self.LIQ_SMALL_DAILY_KRW
                     proceeds = curr_val if curr_val < small else small
                 else:
-                    # Large: match scheduled ceil(start_shares/10) × Day-T mark
+                    # Large: match scheduled ceil(start_shares/LIQ_LARGE_SLICE_DAYS) × Day-T mark
                     daily_qty = max(
                         1, int(np.ceil(start_shares / float(self.LIQ_LARGE_SLICE_DAYS)))
                     )

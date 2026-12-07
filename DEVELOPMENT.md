@@ -20,18 +20,19 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 
 | Area | What it protects | How to verify |
 |------|------------------|---------------|
-| ACCUM budget absolute cuts | `_get_target_value` FMS ≥7.5→300k / ≥4.5→500k / else 0 (+Tradeable; v1.19.0 inverse tiers); amount-free constant names; fixed-item guards | `pytest tests/test_accum_budget_tiers.py -q` |
-| +90k price cap per tier | One-share cap = tier budget + 90k (390k high / 590k mid) | `pytest tests/test_strategy_doc_parity.py -q -k price` |
-| Trend exit FMS&lt;0.75 | Priority-2 ACCUM→LIQUIDATING (v1.17.0 cut) | `pytest tests/test_trend_exit_gate.py tests/test_trend_exit_cut_075.py -q` |
+| ACCUM budget absolute cuts | `_get_target_value` FMS ≥7.5→300k / ≥4.5→200k / else 0 (+Tradeable; v1.20.0 baseline); amount-free constant names; exit / liq-pace / stop guards | `pytest tests/test_accum_budget_tiers.py -q` |
+| +90k price cap per tier | One-share cap = tier budget + 90k (390k high / 290k mid) | `pytest tests/test_strategy_doc_parity.py -q -k price` |
+| Trend exit FMS&lt;1.5 | Priority-2 ACCUM→LIQUIDATING (v1.20.0 cut) | `pytest tests/test_trend_exit_gate.py tests/test_trend_exit_cut.py -q` |
 | Leveraged/inverse policy | Momentum v5.2.1 mirror: curated US L&I, KRX label, HK codes, Korean keywords, fail-open denylist; master list + daily universe | `pytest tests/test_leveraged_inverse_policy.py tests/test_policy_source_integrity.py -q` |
+| Momentum sync checker | Policy HEAD drift = mismatch; FMS score contract (constants, scorer closure, append-only lab features, harmonize known-intentional) | `pytest tests/test_momentum_sync_logic.py -q`; live: `python scripts/check_momentum_sync.py [--strict-fms]` |
 | Liquidity Group 2 | FMS bottom-half ACCUM × Day-T mark KRW ascending | `pytest tests/test_force_liquidate_group2.py -q` |
 | Tradeable / Filter_Status (MED3 rules) | Momentum v5.1.0 schema; pure FMS; MED3 downside | `pytest tests/test_tradeability_med3.py -q` |
 | New-entry Top20 + entry gate | Combined FMS rank; production `gate_none`; lab `gate_vol_cap` | `test_new_entry_top20.py`, `test_entry_gate.py`, `test_strategy_entry_gate.py` |
 | Hard / trailing stops | −12% hard; prior-day 3d Close median trail HWM; full trail frees slot | `test_trailing_stop_hwm.py`, `test_strategy_doc_parity.py`, `test_backtest_validity.py` |
 | Zero-budget BUY guard | `tv<=0` must not emit/fill 1-share (+90k) buys | `test_zero_budget_buy.py` |
 | Audit parity pack | slots/hard-stop, Group1 all-ACCUM, SELL≥1, −999, rescue pending, trail post-entry | `test_audit_parity_fixes.py` |
-| Rescue P2-only FMS≥0.75 | trend_exit LIQ→ACCUM; P3 force_liquidity never; then §3.B cuts | `test_strategy_doc_parity.py`, `test_trend_exit_gate.py` |
-| Doc parity / FX / holidays | Liquidation 500k / 1/10, T+1, trail activation, pending cancel | `test_strategy_doc_parity.py`, `test_backtest_validity.py` |
+| Rescue P2-only FMS≥1.5 | trend_exit LIQ→ACCUM; P3 force_liquidity never; then §3.B cuts | `test_strategy_doc_parity.py`, `test_trend_exit_gate.py` |
+| Doc parity / FX / holidays | Liquidation 200k / 1/20, T+1, trail activation, pending cancel | `test_strategy_doc_parity.py`, `test_backtest_validity.py` |
 | FMS v5 `alive_pullback` | Frozen params, golden, reference-invariance | `test_fms_alive_pullback.py`, `test_fms_params_inject.py` |
 | FMS lab / L2–L3 formulas | Session budgets, panel smoke, formula finite scores | `test_fms_lab_smoke.py`, `test_fms_l2_formulas.py`, `test_fms_l3_formulas.py` |
 | Entry autopsy | Hard≤30d vs survivor feature deltas | `test_fms_entry_autopsy.py` + `scripts/fms_entry_autopsy.py` |
@@ -42,6 +43,8 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 | Fixed-date run | Weekend snap, data/warm-up bounds, CLI exit 2, `run_mode` metadata, manifest + registry, dashboard preview/disabled start, PID helpers | `pytest tests/test_run_period.py tests/test_run_cli_args.py tests/test_run_manifest.py tests/test_dashboard_run_controls.py tests/test_fixed_date_smoke.py -q` |
 | Dashboard app smoke | Whole `app.py` renders from mock state (imports, run controls, run-mode caption); no network | `pytest tests/test_dashboard_app_smoke.py -q` |
 | Harness output isolation | Tests never write repo `logs/` (conftest `tmp_path` cwd; `Backtester(log_dir=...)`) | `pytest tests/test_harness_log_isolation.py -q` |
+
+**2026-12-07 (v1.20.0):** Stable baseline as a forward change from v1.19.0 (no reset). Restored v1.15.x values: ACCUM 300k (FMS ≥7.5) / 200k (4.5–7.5), trend exit and Rescue at 1.5, liquidation 200k/day small and 1/20 large (small/large threshold 1M unchanged since v1.15.x). `check_momentum_sync.py` split into `[Policy & Universe Sync]` (pinned sha256 + Momentum HEAD drift, must match) and `[FMS Logic Sync]` (static score-contract comparison; DIVERGED warns, `--strict-fms` enforces); the removed Momentum `FMS_ACTION_CUT_*` comparison is gone. One-off `scripts/analyze_post_hardstop.py` deleted. Pre-push sweep removed dead script constants/aliases and unused imports (see CHANGELOG) and fixed the stale README Z-score paragraph. How verified: tests updated first (41 failed), then green; checker reports both sections IN SYNC against Momentum v5.3.0. Harnesses: `test_accum_budget_tiers`, `test_trend_exit_cut` (renamed from `test_trend_exit_cut_075`), `test_strategy_doc_parity`, `test_momentum_sync_logic`.
 
 **2026-12-07 (v1.19.0):** ACCUM daily budget amounts inverted as an experiment (inverse pyramid): FMS ≥7.5 → 300k, 4.5 ≤ FMS < 7.5 → 500k. Constants renamed to tier names without KRW amounts (`FMS_CUT_ACCUM_HIGH/MID`, `ACCUM_BUDGET_HIGH/MID_FMS_KRW`). FMS thresholds, liquidation pace, L&I policy, `gate_none` unchanged; Momentum untouched (`check_momentum_sync.py` compares thresholds only). How verified: tests updated first and confirmed failing (10 failed), then green; +90k price cap now 390k (high tier) / 590k (mid tier). Harnesses: `test_accum_budget_tiers`, `test_strategy_doc_parity`, `test_trend_exit_cut_075`. Dead-code sweep: removed `StrategyEngine._fx`, `PRODUCTION_FMS_WEIGHTS`, `candidate_feature_columns`, `DataFetcher.fetch_batch_history` (no callers anywhere).
 

@@ -11,7 +11,7 @@ import json
 import shutil
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -22,12 +22,6 @@ from src.logic.fms_lab.session import BUDGETS  # noqa: E402
 
 LOGS = ROOT / "logs"
 ARCHIVE = LOGS / "archive"
-KEEP_NAMES = {
-    "README.md",
-    "fms_lab",  # lab dir handled selectively
-}
-
-
 def _read_json(path: Path) -> Optional[Dict[str, Any]]:
     try:
         with open(path, encoding="utf-8") as fh:

@@ -72,8 +72,9 @@ def _uptrend(n: int = 80, last: float | None = None) -> pd.DataFrame:
 # --- F1 ---
 
 
-def test_small_lot_sell_progresses_when_one_share_above_500k() -> None:
-    df = _ohlcv([550_000.0] * 10, start="2024-06-03")
+def test_small_lot_sell_progresses_when_one_share_above_daily_target() -> None:
+    """One share (250k) above the small-lot daily target (200k) still sells 1 share."""
+    df = _ohlcv([250_000.0] * 10, start="2024-06-03")
     day = df.index[-1]
     storage = MemStorage({"PX.KS": df})
     bt = Backtester(
@@ -87,15 +88,15 @@ def test_small_lot_sell_progresses_when_one_share_above_500k() -> None:
     bt.positions["PX.KS"] = Position(
         "PX.KS",
         shares=2,
-        avg_price=550_000.0,
-        total_invested=1_100_000.0,
+        avg_price=250_000.0,
+        total_invested=500_000.0,
         status=PositionStatus.LIQUIDATING,
-        liquidation_start_total_val=1_100_000.0,
+        liquidation_start_total_val=500_000.0,
         liquidation_start_shares=2,
     )
     bt.reset_daily_events()
     bt.execute_orders(
-        [Order("PX.KS", SignalType.SELL, 0, target_value=500_000.0)], day
+        [Order("PX.KS", SignalType.SELL, 0, target_value=200_000.0)], day
     )
     assert bt.positions["PX.KS"].shares == 1
 

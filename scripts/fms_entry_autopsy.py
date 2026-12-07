@@ -14,7 +14,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -25,7 +25,6 @@ if str(ROOT) not in sys.path:
 
 from scripts.analyze_backtest_logs import (  # noqa: E402
     PriceCache,
-    SEED,
     build_events,
     configure,
     discover_run_names,
