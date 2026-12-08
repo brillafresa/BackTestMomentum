@@ -178,7 +178,9 @@ def test_trailing_hwm_ignores_pre_entry_closes() -> None:
 def test_hard_stop_ticker_excluded_from_slot_count() -> None:
     """With max_positions=1, hard-stop name must not block a new entry slot."""
     engine = StrategyEngine(
-        max_positions=1, entry_gate=EntryGateConfig(gate_id=GATE_NONE)
+        max_positions=1,
+        entry_gate=EntryGateConfig(gate_id=GATE_NONE),
+        hard_stop_mode="intraday_low",
     )
     df_dead = _ohlcv([100.0] * 60)
     day = df_dead.index[-1]

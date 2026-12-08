@@ -95,6 +95,11 @@ def render_run_controls(
     mode_label = st.radio("실행 모드", [MODE_RANDOM_LABEL, MODE_FIXED_LABEL], key="run_mode")
     mode = "fixed" if mode_label == MODE_FIXED_LABEL else "random"
 
+    st.caption(
+        "프로덕션 기본(N2): ACCUM 90만/60만 · 슬롯 25 · 종가 −12%→익일 시가 하드스탑 · "
+        "트레일 장중 ±7% (장중 −20% 가드 미적용)"
+    )
+
     ev = RunInputEvaluation(ok=True)
     cmd_kwargs = {}
     if mode == "random":

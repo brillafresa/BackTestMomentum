@@ -13,7 +13,7 @@ All business logic must be verifiable **without** live market data or external A
 | Engine | `src/engine/backtester.py`, `src/engine/monte_carlo.py` | Inject Mock `StorageManager` (or in-memory store) + Mock FX. No yfinance. |
 | Data I/O | `src/data/fetcher.py`, live `load_fx_for_fms()`, remote universe builds | **Out of harness scope.** Integration only after logic/engine pass harness. |
 
-**Hard rule:** A change to strategy (incl. **absolute FMS budget cuts** 7.5→300k / 4.5→200k / 1.5 exit (v1.20.0 stable baseline), **FMS&lt;1.5 trend exit**, **Rescue P2-only FMS≥1.5 stop-sells**, **leveraged/inverse universe policy (Momentum mirror)**, **Tradeable gates**, **hard/trailing stops**, **slot/liquidity force-liquidate**, **liq pace 200k / 1/20**, **value-based fills**), FMS (incl. **pure score + Tradeable/Filter_Status**, **panel harmonize / coverage policy**), the Momentum sync checker (`scripts/check_momentum_sync.py`), universe filtering, entry gate (`gate_none` production), sim calendar bounds (`MIN_BACKTEST_START`), or the day-by-day backtester loop is incomplete until a harness run proves the behavior with isolated Mock data.
+**Hard rule:** A change to strategy (incl. **absolute FMS budget cuts** 7.5→900k / 4.5→600k / 1.5 exit (N2 / v1.22.0), **FMS&lt;1.5 trend exit**, **Rescue P2-only FMS≥1.5 stop-sells**, **leveraged/inverse universe policy (Momentum mirror)**, **Tradeable gates**, **hard/trailing stops**, **slot/liquidity force-liquidate**, **liq pace 200k / 1/20**, **value-based fills**), FMS (incl. **pure score + Tradeable/Filter_Status**, **panel harmonize / coverage policy**), the Momentum sync checker (`scripts/check_momentum_sync.py`), universe filtering, entry gate (`gate_none` production), sim calendar bounds (`MIN_BACKTEST_START`), or the day-by-day backtester loop is incomplete until a harness run proves the behavior with isolated Mock data.
 
 ## 2. Harness-Before-Code
 
@@ -61,7 +61,7 @@ python scripts/run_harness_smoke.py
 # Pytest isolation suite
 python -m pytest tests/ -q
 
-# Targeted: FMS ACCUM absolute cuts (7.5 → 300k / 4.5 → 200k / else 0; v1.20.0)
+# Targeted: FMS ACCUM absolute cuts (7.5 → 900k / 4.5 → 600k / else 0; N2 / v1.22.0)
 # Also guards: amount-free constant names, exit 1.5, liq pace 200k / 1/20, stops, gate_none
 python -m pytest tests/test_accum_budget_tiers.py -q
 
@@ -113,6 +113,13 @@ python -m pytest tests/test_dashboard_app_smoke.py -q
 # Targeted: harness never writes production logs/ (conftest cwd isolation + Backtester log_dir)
 python -m pytest tests/test_harness_log_isolation.py -q
 ```
+
+
+# Targeted: Step 3B–5 + N2 production defaults (v1.21–v1.22)
+# Golden v1.20 history uses tests/harness/legacy_v120.py kwargs; N2 is bare StrategyEngine()
+python -m pytest tests/test_step25_formula_option.py tests/test_calculate_fms_multi.py tests/test_fms_cache_replay.py tests/test_backtester_ledger.py tests/test_main_fms_formula_arg.py -q
+python -m pytest tests/test_step4_engine_optins.py tests/test_step45_next_open.py tests/test_step5_trailing_guard.py tests/test_n2_production_defaults.py -q
+python -m pytest research/fms_lab/tests/ -q
 
 ## 6. Definition of Done
 

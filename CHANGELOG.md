@@ -4,6 +4,39 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.22.0] - 2026-12-08
+
+Promote Step 4.5 **N2** engine rules to production defaults. FMS stays `alive_pullback_v5` (`fms_features` / `fms_indicators` untouched). Opt-in kwargs remain for lab/legacy. v1.20.0 golden history is preserved by passing explicit legacy kwargs in harnesses.
+
+### Changed
+- **ACCUM daily budgets**: `FMS >= 7.5` → **900k** KRW; `4.5 <= FMS < 7.5` → **600k** KRW (was 300k / 200k).
+- **`max_positions`**: default **25** (was 100); `force_liq_on_cap=True` unchanged.
+- **Hard stop**: default `hard_stop_mode="daily_close_next_open"` — Close ≤ avg×0.88 → block same-day ACCUM, fill next Open (was intraday Low immediate).
+- Trailing stays `intraday_low` +7%/−7%; `intraday_hard_stop_guard_pct=None` (Step 5 guards remain opt-in only).
+- Dashboard shows production knobs from `simulation_state` metadata; launch path still uses engine defaults with no overrides.
+- `STRATEGY_DESCRIPTION.md` rewritten as N2 SSOT (state diagram + slot/rescue notes).
+
+### Docs / harness map
+- `research/fms_lab/README.md`, `tests/fixtures/golden/README.md`, `TODO.md` / `HARNESS_RULES.md` / `.cursorrules` updated for Steps 3B–5 and N2 promote.
+
+### Unchanged
+- Production FMS scorer/features; liquidation pace 200k/1/20; trend exit / rescue at 1.5; Top20 + Tradeable entry; L&I policy mirror.
+
+## [v1.21.0] - 2026-12-07
+
+Opt-in Step 3B research plumbing. The default run is unchanged: production `alive_pullback_v5` frames and the v1.20.0 mock backtest history are bit-identical to golden fixtures captured before the change, and `check_momentum_sync.py --strict-fms` stays IN SYNC (`fms_features.py` / `fms_indicators.py` untouched).
+
+### Added
+- `src/logic/fms_lab/formulas_step25.py`: Step 2.5 candidates `step25_m4_r3m_r4m_bridge`, `step25_s1_invariant_core`, `step25_q4_mid_support` ported verbatim from `research/fms_lab`, plus extra as-of features `R_6M`, `R2_4M`, `R2_6M`, `Vol60_Ann`. Engine FMS = `k * raw` with frozen k (M4 6.234 / S1 4.847 / Q4 6.039) fit only on research panel rows `asof < 2023-01-01`, `tradeable == True`.
+- `FMSCalculator.calculate_fms_multi`: one shared KRW / `harmonize_calendar` / Tradeable pass scored by several formula IDs; `calculate_fms` delegates to it.
+- `--fms-formula` CLI option (default production) and `backtester_kwargs_for`.
+- `Backtester(fms_provider=..., write_state=...)`: optional precomputed universe/FMS provider (formula and `gate_none` checked) and skipping the per-day state JSON (last day still written). New in-memory ledgers `fills` and `status_events`.
+- `src/engine/fms_cache.py`: parallel, resumable daily universe + FMS cache builder and `CachedFmsProvider` (live fallback for held names outside the cached universe).
+- Harnesses: `test_step25_formula_option`, `test_calculate_fms_multi`, `test_fms_cache_replay`, `test_backtester_ledger`, `test_main_fms_formula_arg`; golden fixtures under `tests/fixtures/golden/`; world builder `tests/harness/step3b_world.py`.
+
+### Unchanged
+- All strategy constants, cuts, budgets, stops, liquidation pace, universe rules, policy mirror, FMS production scorer and features.
+
 ## [v1.20.0] - 2026-12-07
 
 Stable baseline, as a forward change from v1.19.0 (no reset or commit restore). The v1.15.x strategy values come back; everything else added in v1.16.0–v1.19.0 stays.

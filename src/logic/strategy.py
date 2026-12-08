@@ -71,9 +71,9 @@ class StrategyEngine:
     FMS_CUT_ACCUM_MID = 4.5  # FMS >= this (and < HIGH) → mid FMS tier
     # Trend-exit cut. Exclusive: FMS < 1.5 exits; Rescue at FMS >= 1.5.
     FMS_CUT_EXIT = 1.5
-    # Daily ACCUM buy budget (KRW) per FMS tier: high tier 300k, mid tier 200k.
-    ACCUM_BUDGET_HIGH_FMS_KRW = 300_000.0
-    ACCUM_BUDGET_MID_FMS_KRW = 200_000.0
+    # Daily ACCUM buy budget (KRW) per FMS tier: high 900k, mid 600k (N2 / v1.22.0).
+    ACCUM_BUDGET_HIGH_FMS_KRW = 900_000.0
+    ACCUM_BUDGET_MID_FMS_KRW = 600_000.0
     # Liquidation pace: small lot (start value <= 1M KRW) sells this much per
     # day; large lot sells ceil(start_shares / LIQ_LARGE_SLICE_DAYS) per day.
     LIQ_SMALL_DAILY_KRW = 200_000.0
@@ -83,17 +83,83 @@ class StrategyEngine:
     TRAIL_ACTIVATION_MULT = 1.07  # +7% vs avg
     TRAIL_TRIGGER_MULT = 0.93  # −7% vs trail HWM
     TRAIL_MEDIAN_WINDOW = 3
+    HARD_STOP_INTRADAY_LOW = "intraday_low"
+    HARD_STOP_DAILY_CLOSE = "daily_close"
+    HARD_STOP_DAILY_CLOSE_NEXT_OPEN = "daily_close_next_open"
+    HARD_STOP_MODES = (
+        HARD_STOP_INTRADAY_LOW,
+        HARD_STOP_DAILY_CLOSE,
+        HARD_STOP_DAILY_CLOSE_NEXT_OPEN,
+    )
+    TRAILING_STOP_INTRADAY_LOW = "intraday_low"
+    TRAILING_STOP_DAILY_CLOSE_NEXT_OPEN = "daily_close_next_open"
+    TRAILING_STOP_MODES = (
+        TRAILING_STOP_INTRADAY_LOW,
+        TRAILING_STOP_DAILY_CLOSE_NEXT_OPEN,
+    )
 
     def __init__(
         self,
-        max_positions: int = 100,
+        max_positions: int = 25,
         entry_gate: Optional[EntryGateConfig] = None,
+        accum_high_krw: Optional[float] = None,
+        accum_mid_krw: Optional[float] = None,
+        hard_stop_mode: str = HARD_STOP_DAILY_CLOSE_NEXT_OPEN,
+        force_liq_on_cap: bool = True,
+        intraday_hard_stop_guard_pct: Optional[float] = None,
+        trailing_stop_mode: str = TRAILING_STOP_INTRADAY_LOW,
+        trailing_intraday_guard_pct: Optional[float] = None,
+        trail_activation_pct: Optional[float] = None,
+        trail_drop_pct: Optional[float] = None,
     ):
         self.max_positions = max_positions
         # None → production gate (gate_none as of v1.16.0); inject GATE_VOL_CAP for lab.
         self.entry_gate = (
             entry_gate if entry_gate is not None else EntryGateConfig.production()
         )
+        # Instance overrides (class constants stay production defaults).
+        self.ACCUM_BUDGET_HIGH_FMS_KRW = (
+            float(accum_high_krw)
+            if accum_high_krw is not None
+            else float(type(self).ACCUM_BUDGET_HIGH_FMS_KRW)
+        )
+        self.ACCUM_BUDGET_MID_FMS_KRW = (
+            float(accum_mid_krw)
+            if accum_mid_krw is not None
+            else float(type(self).ACCUM_BUDGET_MID_FMS_KRW)
+        )
+        mode = str(hard_stop_mode or self.HARD_STOP_DAILY_CLOSE_NEXT_OPEN)
+        if mode not in self.HARD_STOP_MODES:
+            raise ValueError(
+                f"hard_stop_mode must be one of {self.HARD_STOP_MODES}, got {mode!r}"
+            )
+        self.hard_stop_mode = mode
+        # True (default): slot-full also triggers force_liquidity. False: cash-short only.
+        self.force_liq_on_cap = bool(force_liq_on_cap)
+        # Opt-in intraday −X% hard-stop guard (only with daily_close_next_open).
+        self.intraday_hard_stop_guard_pct = (
+            float(intraday_hard_stop_guard_pct)
+            if intraday_hard_stop_guard_pct is not None
+            else None
+        )
+        tmode = str(trailing_stop_mode or self.TRAILING_STOP_INTRADAY_LOW)
+        if tmode not in self.TRAILING_STOP_MODES:
+            raise ValueError(
+                f"trailing_stop_mode must be one of {self.TRAILING_STOP_MODES}, got {tmode!r}"
+            )
+        self.trailing_stop_mode = tmode
+        self.trailing_intraday_guard_pct = (
+            float(trailing_intraday_guard_pct)
+            if trailing_intraday_guard_pct is not None
+            else None
+        )
+        # None → production +7% / −7% via class TRAIL_*_MULT.
+        act = 0.07 if trail_activation_pct is None else float(trail_activation_pct)
+        drop = 0.07 if trail_drop_pct is None else float(trail_drop_pct)
+        self.trail_activation_pct = act
+        self.trail_drop_pct = drop
+        self.TRAIL_ACTIVATION_MULT = 1.0 + act
+        self.TRAIL_TRIGGER_MULT = 1.0 - drop
     
     def calculate_ema(self, prices: pd.Series, span: int) -> float:
         if len(prices) < span:
@@ -258,8 +324,8 @@ class StrategyEngine:
         - non-finite FMS → 0
         - FMS < 1.5 → 0 (편출 handled by trend-exit gate)
         - Tradeable == False → 0 (적립중단)
-        - FMS >= 7.5 → 300,000 (``ACCUM_BUDGET_HIGH_FMS_KRW``)
-        - FMS >= 4.5 → 200,000 (``ACCUM_BUDGET_MID_FMS_KRW``)
+        - FMS >= 7.5 → 900,000 (``ACCUM_BUDGET_HIGH_FMS_KRW``)
+        - FMS >= 4.5 → 600,000 (``ACCUM_BUDGET_MID_FMS_KRW``)
         - else → 0 (적립중단)
         """
         del accumulating_tickers  # absolute cuts; keep kwarg for callers
@@ -424,16 +490,65 @@ class StrategyEngine:
             day_close = df['Close'].iloc[-1]
 
             if session_open:
-                # 1. Hard Stop (−12% vs avg)
+                # 1. Hard Stop (−12% vs avg); optional intraday guard under next-open mode.
                 hard_stop_price = p.avg_price * self.HARD_STOP_MULT
-                if day_low <= hard_stop_price:
-                    exec_price = day_open if day_open < hard_stop_price else hard_stop_price
-                    orders.append(Order(p.ticker, SignalType.SELL, p.shares, reason="HARD_STOP_m", execution_price=exec_price))
+                triggered = False
+                exec_price = None
+                hs_reason = "HARD_STOP_m"
+
+                if (
+                    self.hard_stop_mode == self.HARD_STOP_DAILY_CLOSE_NEXT_OPEN
+                    and self.intraday_hard_stop_guard_pct is not None
+                ):
+                    guard_px = p.avg_price * (1.0 - self.intraday_hard_stop_guard_pct)
+                    if day_low <= guard_px:
+                        triggered = True
+                        hs_reason = "HARD_STOP_GUARD_m"
+                        exec_price = day_open if day_open < guard_px else guard_px
+
+                if not triggered and self.hard_stop_mode in (
+                    self.HARD_STOP_DAILY_CLOSE,
+                    self.HARD_STOP_DAILY_CLOSE_NEXT_OPEN,
+                ):
+                    triggered = day_close <= hard_stop_price
+                    if not triggered:
+                        exec_price = None
+                    elif self.hard_stop_mode == self.HARD_STOP_DAILY_CLOSE_NEXT_OPEN:
+                        # Live-like: decide on Close, fill next Open (execution_price=None).
+                        exec_price = None
+                    else:
+                        exec_price = float(day_close)
+                elif not triggered:
+                    # Production default: intraday Low breach; fill at open or stop.
+                    triggered = day_low <= hard_stop_price
+                    exec_price = (
+                        (day_open if day_open < hard_stop_price else hard_stop_price)
+                        if triggered
+                        else None
+                    )
+                if triggered:
+                    orders.append(
+                        Order(
+                            p.ticker,
+                            SignalType.SELL,
+                            p.shares,
+                            reason=hs_reason,
+                            execution_price=exec_price,
+                        )
+                    )
                     positions_to_close_intraday.append(p.ticker)
                     blocked_from_buy.add(p.ticker)
-                    intraday_proceeds_krw += self._krw_value(
-                        p.ticker, p.shares, exec_price, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
-                    )
+                    # Deferred next-open stops do not credit same-day projected cash.
+                    if exec_price is not None:
+                        intraday_proceeds_krw += self._krw_value(
+                            p.ticker,
+                            p.shares,
+                            exec_price,
+                            date,
+                            fx_usdkrw,
+                            fx_jpykrw,
+                            fx_hkdkrw,
+                        )
                     continue
 
                 entry_dt = self._first_entry_date(p)
@@ -448,10 +563,32 @@ class StrategyEngine:
 
                     if is_active and p.highest_3d_median > 0:
                         trail_stop_price = p.highest_3d_median * self.TRAIL_TRIGGER_MULT
-                        if day_low <= trail_stop_price:
-                            exec_price = (
-                                day_open if day_open < trail_stop_price else trail_stop_price
-                            )
+                        fire = False
+                        exec_price = None
+                        if self.trailing_stop_mode == self.TRAILING_STOP_DAILY_CLOSE_NEXT_OPEN:
+                            # Optional intraday guard: Low vs HWM → immediate trail sell.
+                            if self.trailing_intraday_guard_pct is not None:
+                                guard_px = p.highest_3d_median * (
+                                    1.0 - self.trailing_intraday_guard_pct
+                                )
+                                if day_low <= guard_px:
+                                    fire = True
+                                    exec_price = (
+                                        day_open if day_open < guard_px else guard_px
+                                    )
+                            if not fire and day_close <= trail_stop_price:
+                                fire = True
+                                exec_price = None  # fill next Open
+                        else:
+                            # Production default: intraday Low breach → immediate.
+                            if day_low <= trail_stop_price:
+                                fire = True
+                                exec_price = (
+                                    day_open
+                                    if day_open < trail_stop_price
+                                    else trail_stop_price
+                                )
+                        if fire:
                             # 50%; at least 1 share so 1-lot positions can exit
                             qty_to_sell = max(1, int(p.shares * 0.5))
                             qty_to_sell = min(qty_to_sell, p.shares)
@@ -470,15 +607,16 @@ class StrategyEngine:
                                 # Full exit (e.g. 1-share trail) frees ACCUM slot same day.
                                 if qty_to_sell >= p.shares:
                                     positions_to_close_intraday.append(p.ticker)
-                                intraday_proceeds_krw += self._krw_value(
-                                    p.ticker,
-                                    qty_to_sell,
-                                    exec_price,
-                                    date,
-                                    fx_usdkrw,
-                                    fx_jpykrw,
-                                    fx_hkdkrw,
-                                )
+                                if exec_price is not None:
+                                    intraday_proceeds_krw += self._krw_value(
+                                        p.ticker,
+                                        qty_to_sell,
+                                        exec_price,
+                                        date,
+                                        fx_usdkrw,
+                                        fx_jpykrw,
+                                        fx_hkdkrw,
+                                    )
 
                     if p.ticker not in positions_to_close_intraday:
                         if prior_3d_median > p.highest_3d_median:
@@ -590,8 +728,9 @@ class StrategyEngine:
         is_short_cash = current_projected_cash < buy_capital_needed
         is_full = accumulating_count >= self.max_positions
 
-        # Run when cash-short or full — not gated on potential_buys alone (new_buys matter).
-        if is_short_cash or is_full:
+        # Run when cash-short, or full when force_liq_on_cap (default True = v1.20.0).
+        # force_liq_on_cap=False: slot-full only blocks new entries via remaining_spots.
+        if is_short_cash or (is_full and self.force_liq_on_cap):
             # Group 1 / cand_info: ALL ACCUM (doc §3.C), not only potential_buys
             cand_info = []
             for ticker, p in positions.items():

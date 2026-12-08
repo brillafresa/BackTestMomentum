@@ -309,7 +309,7 @@ def test_rescue_then_accum_budget_tiers():
     )
     assert pos5.status == PositionStatus.ACCUMULATING
     buys5 = [o for o in orders5 if o.signal_type == SignalType.BUY and o.ticker == "T5"]
-    assert buys5 and buys5[0].target_value == 200_000.0
+    assert buys5 and buys5[0].target_value == 600_000.0
 
     pos9 = _liq("T9")
     orders9 = engine.get_orders(
@@ -317,7 +317,7 @@ def test_rescue_then_accum_budget_tiers():
     )
     assert pos9.status == PositionStatus.ACCUMULATING
     buys9 = [o for o in orders9 if o.signal_type == SignalType.BUY and o.ticker == "T9"]
-    assert buys9 and buys9[0].target_value == 300_000.0
+    assert buys9 and buys9[0].target_value == 900_000.0
 
 
 def test_rescue_ignores_tradeable_but_budget_respects_it():
@@ -463,7 +463,7 @@ def test_price_above_budget_plus_90k_excluded_from_buy_capital_need():
 
     Mid FMS tier (4.5 <= FMS < 7.5) budget is 200k → cap 290k (v1.20.0).
     """
-    buys, status = _buy_tickers_for_held(5.0, 300_000.0)  # > 200k + 90k
+    buys, status = _buy_tickers_for_held(5.0, 900_000.0)  # > 600k + 90k
     assert "EXP.KS" not in buys
     assert status == PositionStatus.ACCUMULATING
 
@@ -475,10 +475,10 @@ def test_price_within_mid_tier_cap_is_bought():
     assert status == PositionStatus.ACCUMULATING
 
 
-def test_high_tier_price_cap_is_300k_plus_90k():
-    """FMS 8.0 → 300k budget: 400k share exceeds the 390k cap; 380k is within it."""
-    buys_over, status_over = _buy_tickers_for_held(8.0, 400_000.0)
+def test_high_tier_price_cap_is_900k_plus_90k():
+    """FMS 8.0 → 900k budget: 1.0M share exceeds the 990k cap; 980k is within it."""
+    buys_over, status_over = _buy_tickers_for_held(8.0, 1_000_000.0)
     assert "EXP.KS" not in buys_over
     assert status_over == PositionStatus.ACCUMULATING
-    buys_ok, _ = _buy_tickers_for_held(8.0, 380_000.0)
+    buys_ok, _ = _buy_tickers_for_held(8.0, 980_000.0)
     assert "EXP.KS" in buys_ok

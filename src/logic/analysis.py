@@ -10,7 +10,7 @@ Since Momentum v5.1.0 / BackTest v1.14.0, tradeability is expressed as
 
 from __future__ import annotations
 
-from typing import Dict, Mapping, Optional, Set, Tuple
+from typing import Dict, Mapping, Optional, Sequence, Set, Tuple
 
 import pandas as pd
 
@@ -20,6 +20,13 @@ from src.logic.fms_features import (
     PRODUCTION_FMS_COLUMNS,
     build_panel_feature_frame,
     score_production_fms_features,
+)
+from src.logic.fms_lab.formulas_step25 import (
+    STEP25_EXTRA_COLUMNS,
+    STEP25_SCALE_K,
+    is_step25_formula,
+    score_step25_raw,
+    step25_extra_features,
 )
 from src.logic.fms_indicators import (
     harmonize_calendar,
@@ -141,6 +148,128 @@ class FMSCalculator:
         return s
 
     @staticmethod
+    def _prepare_feature_panel(
+        data_map: Dict[str, pd.DataFrame],
+        fx_usdkrw: Optional[pd.Series],
+        fx_jpykrw: Optional[pd.Series],
+        fx_hkdkrw: Optional[pd.Series],
+    ) -> Optional[Tuple[pd.DataFrame, pd.DataFrame, Dict[str, str], Set[str]]]:
+        """Tradeability + KRW harmonized panel + feature frame (shared by all scorers)."""
+        series_map: Dict[str, pd.Series] = {}
+        filter_status: Dict[str, str] = {}
+        disqualified: Set[str] = set()
+
+        for ticker_sym, df in data_map.items():
+            if df is None or df.empty:
+                continue
+            is_dq, reason = FMSCalculator.evaluate_tradeability(df)
+            filter_status[ticker_sym] = reason
+            if is_dq:
+                disqualified.add(ticker_sym)
+            s = FMSCalculator._krw_price_series_for_fms(
+                ticker_sym, df, fx_usdkrw, fx_jpykrw, fx_hkdkrw
+            )
+            if s.empty or len(s.dropna()) < 63:
+                continue
+            series_map[ticker_sym] = s
+
+        if not series_map:
+            return None
+
+        prices_krw = mask_non_positive_prices(pd.DataFrame(series_map))
+        # Momentum v5.0.2 native as-of: do not invent bars past each symbol's last print
+        # coverage=None: do not drop short FX/listing suffixes from a long panel
+        prices_krw = harmonize_calendar(prices_krw, coverage=None)
+        if prices_krw.empty:
+            return None
+
+        features = build_panel_feature_frame(
+            prices_krw, symbols=list(prices_krw.columns)
+        )
+        if features.empty:
+            return None
+        return features, prices_krw, filter_status, disqualified
+
+    @staticmethod
+    def _score_formula(
+        fid: str,
+        features: pd.DataFrame,
+        params: Optional[Mapping[str, float]],
+        step25_features: Optional[pd.DataFrame],
+    ) -> Tuple[pd.Series, Optional[pd.Series]]:
+        """Return ``(FMS, FMS_RAW or None)`` for one formula id."""
+        if fid == PRODUCTION_FORMULA_ID:
+            # Pure alive_pullback; Tradeable is stamped below (not via scorer).
+            return score_production_fms_features(features, params=params), None
+        if is_step25_formula(fid):
+            raw = score_step25_raw(fid, step25_features)
+            return (STEP25_SCALE_K[fid] * raw).rename("FMS"), raw
+        use_params = (
+            PRODUCTION_ALIVE_PULLBACK_PARAMS if params is None else params
+        )
+        if fid.startswith("alive_pullback_l3_"):
+            from src.logic.fms_lab.formulas_l3 import score_l3
+
+            fms = score_l3(fid, features, use_params)
+        else:
+            from src.logic.fms_lab.formulas_l2 import score_l2
+
+            fms = score_l2(fid, features, use_params)
+        return fms.rename("FMS"), None
+
+    @staticmethod
+    def _finalize_frame(
+        features: pd.DataFrame,
+        fms: pd.Series,
+        filter_status: Dict[str, str],
+        disqualified: Set[str],
+        raw: Optional[pd.Series] = None,
+        step25_features: Optional[pd.DataFrame] = None,
+    ) -> pd.DataFrame:
+        from src.logic.fms_lab.formulas_l3 import L3_EXTRA_COLUMNS
+
+        keep_cols = [
+            c
+            for c in (
+                "R_1M",
+                "R_3M",
+                "R_4M",
+                "R2_3M",
+                "AboveEMA50",
+                "Vol20_Ann",
+                "MaxDD_Pct",
+                *PRODUCTION_FMS_COLUMNS,
+                *L3_EXTRA_COLUMNS,
+            )
+            if c in features.columns
+        ]
+        # de-dupe while preserving order
+        keep_cols = list(dict.fromkeys(keep_cols))
+        out = features.reindex(columns=keep_cols).copy()
+        out["FMS"] = fms
+        if raw is not None:
+            out["FMS_RAW"] = raw
+            for c in STEP25_EXTRA_COLUMNS:
+                out[c] = step25_features[c]
+
+        # Tradeable / Filter_Status (Momentum v5.1.0). Pure FMS never overwritten.
+        status_series = pd.Series(
+            {t: filter_status.get(t, "정상") for t in out.index},
+            name="Filter_Status",
+        )
+        tradeable_series = pd.Series(
+            {
+                t: (t not in disqualified)
+                for t in out.index
+            },
+            name="Tradeable",
+        )
+        # Fail-closed coerce on any unexpected cell shapes
+        out["Tradeable"] = tradeable_series.map(coerce_tradeable).astype(bool)
+        out["Filter_Status"] = status_series.reindex(out.index, fill_value="정상")
+        return out.sort_values("FMS", ascending=False)
+
+    @staticmethod
     def calculate_fms(
         data_map: Dict[str, pd.DataFrame],
         fx_usdkrw: Optional[pd.Series] = None,
@@ -164,100 +293,51 @@ class FMSCalculator:
         during search.
 
         ``formula_id`` defaults to production; L2 lab ids dispatch to
-        ``src.logic.fms_lab.formulas_l2`` without editing PRODUCTION.
+        ``src.logic.fms_lab.formulas_l2`` without editing PRODUCTION. Step 2.5
+        ids (``step25_*``) score ``k * raw`` and add ``FMS_RAW`` (opt-in only).
 
         Multi-market panels use ``harmonize_calendar`` so each column stops at
         its native last trading day (no trailing ffill past as-of).
         """
         del reference_tickers  # absolute scorer; keep kwarg for call-site compat
         fid = formula_id or PRODUCTION_FORMULA_ID
+        return FMSCalculator.calculate_fms_multi(
+            data_map,
+            fx_usdkrw=fx_usdkrw,
+            fx_jpykrw=fx_jpykrw,
+            fx_hkdkrw=fx_hkdkrw,
+            params=params,
+            formula_ids=(fid,),
+        )[fid]
 
-        series_map: Dict[str, pd.Series] = {}
-        filter_status: Dict[str, str] = {}
-        disqualified: Set[str] = set()
-
-        for ticker_sym, df in data_map.items():
-            if df is None or df.empty:
-                continue
-            is_dq, reason = FMSCalculator.evaluate_tradeability(df)
-            filter_status[ticker_sym] = reason
-            if is_dq:
-                disqualified.add(ticker_sym)
-            s = FMSCalculator._krw_price_series_for_fms(
-                ticker_sym, df, fx_usdkrw, fx_jpykrw, fx_hkdkrw
-            )
-            if s.empty or len(s.dropna()) < 63:
-                continue
-            series_map[ticker_sym] = s
-
-        if not series_map:
-            return pd.DataFrame()
-
-        prices_krw = mask_non_positive_prices(pd.DataFrame(series_map))
-        # Momentum v5.0.2 native as-of: do not invent bars past each symbol's last print
-        # coverage=None: do not drop short FX/listing suffixes from a long panel
-        prices_krw = harmonize_calendar(prices_krw, coverage=None)
-        if prices_krw.empty:
-            return pd.DataFrame()
-
-        features = build_panel_feature_frame(
-            prices_krw, symbols=list(prices_krw.columns)
+    @staticmethod
+    def calculate_fms_multi(
+        data_map: Dict[str, pd.DataFrame],
+        fx_usdkrw: Optional[pd.Series] = None,
+        fx_jpykrw: Optional[pd.Series] = None,
+        fx_hkdkrw: Optional[pd.Series] = None,
+        params: Optional[Mapping[str, float]] = None,
+        formula_ids: Sequence[str] = (PRODUCTION_FORMULA_ID,),
+    ) -> Dict[str, pd.DataFrame]:
+        """One feature pass, one ``calculate_fms``-identical frame per formula id."""
+        fids = [f or PRODUCTION_FORMULA_ID for f in formula_ids]
+        prepared = FMSCalculator._prepare_feature_panel(
+            data_map, fx_usdkrw, fx_jpykrw, fx_hkdkrw
         )
-        if features.empty:
-            return pd.DataFrame()
+        if prepared is None:
+            return {f: pd.DataFrame() for f in fids}
+        features, prices_krw, filter_status, disqualified = prepared
 
-        if fid == PRODUCTION_FORMULA_ID:
-            # Pure alive_pullback; Tradeable is stamped below (not via scorer).
-            fms = score_production_fms_features(features, params=params)
-        else:
-            use_params = (
-                PRODUCTION_ALIVE_PULLBACK_PARAMS if params is None else params
+        step25_features: Optional[pd.DataFrame] = None
+        if any(is_step25_formula(f) for f in fids):
+            step25_features = features.join(
+                step25_extra_features(prices_krw).reindex(features.index)
             )
-            if fid.startswith("alive_pullback_l3_"):
-                from src.logic.fms_lab.formulas_l3 import score_l3
 
-                fms = score_l3(fid, features, use_params)
-            else:
-                from src.logic.fms_lab.formulas_l2 import score_l2
-
-                fms = score_l2(fid, features, use_params)
-            fms = fms.rename("FMS")
-
-        from src.logic.fms_lab.formulas_l3 import L3_EXTRA_COLUMNS
-
-        keep_cols = [
-            c
-            for c in (
-                "R_1M",
-                "R_3M",
-                "R_4M",
-                "R2_3M",
-                "AboveEMA50",
-                "Vol20_Ann",
-                "MaxDD_Pct",
-                *PRODUCTION_FMS_COLUMNS,
-                *L3_EXTRA_COLUMNS,
+        out: Dict[str, pd.DataFrame] = {}
+        for fid in fids:
+            fms, raw = FMSCalculator._score_formula(fid, features, params, step25_features)
+            out[fid] = FMSCalculator._finalize_frame(
+                features, fms, filter_status, disqualified, raw, step25_features
             )
-            if c in features.columns
-        ]
-        # de-dupe while preserving order
-        keep_cols = list(dict.fromkeys(keep_cols))
-        out = features.reindex(columns=keep_cols).copy()
-        out["FMS"] = fms
-
-        # Tradeable / Filter_Status (Momentum v5.1.0). Pure FMS never overwritten.
-        status_series = pd.Series(
-            {t: filter_status.get(t, "정상") for t in out.index},
-            name="Filter_Status",
-        )
-        tradeable_series = pd.Series(
-            {
-                t: (t not in disqualified)
-                for t in out.index
-            },
-            name="Tradeable",
-        )
-        # Fail-closed coerce on any unexpected cell shapes
-        out["Tradeable"] = tradeable_series.map(coerce_tradeable).astype(bool)
-        out["Filter_Status"] = status_series.reindex(out.index, fill_value="정상")
-        return out.sort_values("FMS", ascending=False)
+        return out

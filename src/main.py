@@ -3,7 +3,7 @@ import argparse
 import logging
 import os
 import sys
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from src.data.loader import SymbolLoader
 from src.data.storage import StorageManager
@@ -16,6 +16,8 @@ from src.logic.run_period import (
     get_data_bounds,
     resolve_fixed_period,
 )
+from src.logic.fms_features import PRODUCTION_FORMULA_ID
+from src.logic.fms_lab.formulas_step25 import STEP25_FORMULA_IDS
 from src.metadata import APP_VERSION
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
@@ -100,6 +102,10 @@ def parse_run_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
                         help=f'Fixed-date run length in business days after start (default {DEFAULT_FIXED_DAYS})')
     parser.add_argument('--no-fetch', action='store_true',
                         help='Local parquet cache only (no data / benchmark download)')
+    parser.add_argument('--fms-formula', default=PRODUCTION_FORMULA_ID,
+                        choices=[PRODUCTION_FORMULA_ID, *STEP25_FORMULA_IDS],
+                        help='FMS scorer (default: production alive_pullback_v5; '
+                             'step25_* = Step 3B opt-in candidates, FMS = k * raw)')
     args = parser.parse_args(argv)
 
     if args.start_date is None:
@@ -130,6 +136,13 @@ def parse_run_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         args.n_sim, args.days, args.sample = 1, 60, 50
         args.out_file = "logs/simulation_report_dry.csv"
     return args
+
+
+def backtester_kwargs_for(args: argparse.Namespace) -> Optional[Dict[str, Any]]:
+    """Backtester overrides from CLI args (``None`` keeps the default production path)."""
+    if getattr(args, "fms_formula", PRODUCTION_FORMULA_ID) == PRODUCTION_FORMULA_ID:
+        return None
+    return {"fms_formula_id": args.fms_formula}
 
 
 def main(argv: Optional[List[str]] = None, *, storage: Optional[StorageManager] = None) -> int:
@@ -171,10 +184,17 @@ def main(argv: Optional[List[str]] = None, *, storage: Optional[StorageManager] 
         runner = MonteCarloRunner(storage, valid_subset, fetch_benchmark=not args.no_fetch)
         if period is not None:
             logger.info("Running fixed-date simulation (%s decision days)...", period.decision_days)
-            runner.run_fixed(period, output_file=args.out_file)
+            runner.run_fixed(
+                period, output_file=args.out_file, backtester_kwargs=backtester_kwargs_for(args)
+            )
         else:
             logger.info(f"Running Monte Carlo Simulation ({args.n_sim} runs, {args.days} days)...")
-            runner.run(n_simulations=args.n_sim, days_per_sim=args.days, output_file=args.out_file)
+            runner.run(
+                n_simulations=args.n_sim,
+                days_per_sim=args.days,
+                output_file=args.out_file,
+                backtester_kwargs=backtester_kwargs_for(args),
+            )
 
         report = runner.get_report()
         print("\n--- Final Simulation Report ---")

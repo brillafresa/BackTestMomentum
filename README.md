@@ -1,19 +1,19 @@
 # Event-Driven Momentum Backtesting System
 
-![Version](https://img.shields.io/badge/version-v1.20.0-blue)
+![Version](https://img.shields.io/badge/version-v1.22.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-green)
 
 A sophisticated backtesting system simulating a "Daily Installment Buying & Selling" strategy using Monte Carlo methods.
 
 ## Overview
 This system backtests a momentum “daily installment” style strategy. **Highlights** (see `CHANGELOG.md` for versions):
-*   **FMS Logic v5**: Nonlinear momentum scoring (`alive_pullback`); KOSPI/KOSDAQ/HK alongside US markets. Daily ACCUM budgets sized by **FMS** tiers (300k / 200k / 0 KRW; v1.20.0 stable baseline).
+*   **FMS Logic v5**: Nonlinear momentum scoring (`alive_pullback`); KOSPI/KOSDAQ/HK alongside US markets. Daily ACCUM budgets sized by **FMS** tiers (900k / 600k / 0 KRW; N2 / v1.22.0).
 *   **Improved Liquidation Logic**: Fixed massive sell-off bug and implemented **FIFO** accounting for positions.
 *   **Structured Logging**: Snapshots are now organized by `Simulation_ID/Run_ID` for better traceability.
 *   **Dynamic Universe Regeneration**: Reconstructs the investment universe historically based on Finviz-like filters (Price, Volume, SMA, etc.), including segmented Korean tracking.
 *   **Robust Data Fetching**: Handles throttling and errors with exponential backoff and localized Parquet caching.
 *   **Event-Driven Engine**: Simulates daily trading with mark-to-market accuracy.
-*   **Intraday Risk Management**: Executes Stop Loss and Trailing Stop orders immediately during the day if thresholds are breached by intraday Low prices.
+*   **Risk Management (N2)**: Hard stop on Close ≤ avg×0.88 → next Open full exit; trailing ±7% still fires on intraday Low (50% sell).
 *   **Detailed Analytics**:
     *   **Return Curve**: Visualization of strategy growth (Base 100) on Log Scale.
     *   **Benchmark Comparison**: Automaticaly fetches and plots **VOO (S&P 500)** performance.

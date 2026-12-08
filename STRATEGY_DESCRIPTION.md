@@ -1,8 +1,23 @@
-# 금융 모멘텀 전략 (일일 적립식 모델)
+# 금융 모멘텀 전략 (일일 적립식 모델) — N2 / v1.22.0
 
-이 문서는 현재 시뮬레이션 중인 **이벤트 기반 모멘텀 전략**의 규칙과 로직을 상세히 기술합니다. 어떠한 퀀트 트레이딩 시스템에서도 재현 가능하도록 작성되었습니다.
+이 문서는 **프로덕션 기본 전략(N2)** 의 규칙과 상태전이를 기술합니다. Momentum 앱·엑셀 매크로 이식의 Single Source of Truth입니다. 앱 버전은 `src/metadata.py` (`APP_VERSION`)를 따릅니다.
 
-**앱 버전 번호**는 소스의 `src/metadata.py` (`APP_VERSION`)를 따릅니다.
+## 0. 개요 및 v1.20.0 → N2 변경
+
+FMS 수식은 **`alive_pullback_v5` 유지**. Step 3B–5 검증에서 엔진 규칙만 바꾼 **N2**(`900k/600k`, 슬롯 25, 종가 −12%→익일 시가 하드스탑)를 프로덕션 기본으로 승격했습니다.
+
+| 항목 | v1.20.0 | N2 (v1.22.0 기본) | 채택 근거 (요약) |
+|---|---|---|---|
+| 일일 적립 | 30만 / 20만 | **90만 / 60만** | 초기자본 3억 기준 0.3% / 0.2%; Full·OOS에서 자본 효율↑ |
+| ACCUM 슬롯 | 100 | **25** | 포화 시 강제순환으로 상위 FMS 집중 |
+| 하드스탑 −12% | 장중 Low 즉시 | **종가 확정 → 익일 시가** | 실전 체결 모델; Step 4.5 N2 Calmar 우위 |
+| 트레일 ±7% | 장중 Low 50% | **동일** | N2에서 변경하지 않음 |
+| 장중 HS 가드 −20% | 없음 | **없음** (opt-in만) | Step 5는 Full Calmar를 낮춤 → 미적용 |
+| FMS | `alive_pullback_v5` | **동일** | 수식 교체 없이 엔진만 개선 |
+
+Opt-in 파라미터(`accum_*`, `max_positions`, `hard_stop_mode`, `force_liq_on_cap`, `intraday_hard_stop_guard_pct`, `trailing_stop_mode` 등)는 랩·회귀용으로 유지됩니다.
+
+---
 
 ## 1. 투자 유니버스 (동적 생성)
 
@@ -10,146 +25,139 @@
 
 백테스트는 Momentum 라이브 앱처럼 “당일 Finviz 결과 CSV 하나”만 쓰지 않습니다. **넓은 마스터 풀**을 두고, **시뮬레이션 해당 일자까지의 OHLCV만**으로 스크리닝을 다시 돌려 그날의 거래 후보를 만듭니다(미래 데이터 미사용).
 
-*   **`universe/screened_universe.csv` (미국 마스터)**: NASDAQ Trader 공개 파일(`nasdaqlisted.txt`, `otherlisted.txt`)에서 만든 **미국 상장 종목 후보 풀**입니다(Test Issue 제외). Finviz로 미리 걸러 둔 “당일 스크린 스냅샷”이 아닙니다. 갱신: `build_universe.bat` 또는 `python -m src.data.us_listed_universe`.
-*   **`universe/korean_universe.csv`**: 한국 티커 목록이며 마스터에 합쳐집니다.
-*   **`universe/hongkong_universe.csv`**: 홍콩 티커(`.HK`, HSI/HSCEI/HSTECH 합집합·Momentum과 동일 CSV). 마스터에 합쳐집니다.
-*   **매일의 거래 후보**: 위 마스터에 대해 `UniverseSimulator`가 아래 스크리닝을 통과시킨 종목입니다. 구현: `src/logic/universe.py`.
+*   **`universe/screened_universe.csv` (미국 마스터)**: NASDAQ Trader 공개 파일에서 만든 미국 상장 후보 풀. 갱신: `build_universe.bat` 또는 `python -m src.data.us_listed_universe`.
+*   **`universe/korean_universe.csv`** / **`universe/hongkong_universe.csv`**: 마스터에 합쳐집니다.
+*   **매일의 거래 후보**: `UniverseSimulator` (`src/logic/universe.py`).
 
-> **Momentum FREE와의 대응**: 라이브는 Finviz로 미국을 줄인 뒤 KR+HK CSV를 병합합니다. 백테스트는 (1) 미국 **전체 상장 마스터 → 일자별 로컬 스크리닝**, (2) **한국·홍콩**은 마스터 합류 후 미국식 수치 필터 **바이패스**(레버리지 제외·데이터 존재만), (3) FMS 환산은 US→USDKRW, JP→JPYKRW, **HK→HKDKRW(=USDKRW/HKDUSD)**.
+### 스크리닝 기준 (미국 등)
 
-### 스크리닝 기준 (미국 등 · Finviz/Momentum 로컬과 동일 축)
+*   **가격**: 종가 ≥ $10 · **거래량**: 63일 평균 ≥ 300,000주 · **SMA50/200**: 종가 ≥ · **분기/반기 수익**: > 0% · **레버리지·인버스 ETF 제외** (Momentum `universe_policy` 미러) · **미국 이력**: SMA200용 봉 충분.
 
-Momentum `universe_utils`의 로컬 후처리 및 Finviz 서버 사전필터(현재 **Quarter Up / Half Up**)와 같은 축입니다. 예전 Q+10% / H+20% 허들은 해제되었고, **초과(>) 0%**가 SSOT입니다.
+> **한국(`.KS`/`.KQ`) · 홍콩(`.HK`) · 일본(`.T`)**: 미국식 수치 필터 바이패스; 레버리지 제외·데이터 존재만. FMS/사이징은 FX 환산.
 
-*   **가격 (Price)**: 종가 ≥ $10 (Momentum 로컬 `Price >= 10`).
-*   **거래량 (Volume)**: 최근 63거래일 평균 거래량 ≥ 300,000주.
-*   **추세 정렬 (Trend Alignment)** — Momentum 로컬 `Price/SMA >= 1.0` (같으면 통과):
-    *   종가 ≥ 50일 단순이동평균 (SMA50).
-    *   종가 ≥ 200일 단순이동평균 (SMA200).
-*   **성과 모멘텀 (Performance Momentum)** — Momentum `LOCAL_PERF_*_GT = 0` / Finviz **Quarter Up · Half Up**과 동일하게 **0% 초과(`>`)** 만 통과 (정확히 0%는 탈락):
-    *   분기: Finviz `Perf Quarter` 대응. 시뮬에서는 **약 63거래일** 수익률 > 0%.
-    *   반기: Finviz `Perf Half` 대응(구 **Half +20% 아님**). 시뮬에서는 **약 126거래일** 수익률 > 0%. (Finviz 반기는 캘린더·벤더 정의이며, 126일은 거래일 근사입니다.)
-*   **상품 유형**: 레버리지·인버스 ETF(롱숏 쌍 포함) 제외. Momentum `core/universe_policy.py`(v5.2.1, 커밋 `228710f`)를 그대로 쓰며 근거는 다음 순서입니다: KRX 추적배수 라벨, 홍콩 L&I 코드 구간(7200–7399 등), 미국 큐레이션 목록(`CURATED_US_LEVERAGED_INVERSE`, 과거 편입 L&I 포함), 한글 키워드(레버리지·인버스·곱버스·숏), 펀드 문맥의 영문 이름 규칙. 영문 혼합 한국 티커(`0112X0.KS` 등)와 일반 종목은 제외하지 않습니다. 정책 파일은 `policy_data/SOURCE.json`으로 고정하며, 변경은 Momentum에서 먼저 합니다(`scripts/check_momentum_sync.py`로 확인).
-*   **이력 길이**: SMA200 계산에 충분한 과거 봉이 없으면 제외.
+### 다국가 휴장일 / native as-of
 
-> **한국(`.KS` / `.KQ`) · 홍콩(`.HK`) · 일본(`.T`)**: 미국식 Finviz 수치 필터는 **적용하지 않습니다**(Momentum도 US만 Finviz 스크린; KR/HK는 CSV 병합, JP는 관심종목/FX 경로). 레버리지 제외·데이터 존재만 본 뒤 FMS로 넘깁니다. 일본 전용 마스터 CSV는 Momentum FREE와 같이 **없습니다**(티커가 들어오면 FX만 JPYKRW).
-
-### 다국가 휴장일 / native as-of (Momentum v5.0.2)
-
-시장마다 개장일이 달라 공통 영업일 패널을 만들 때, **다른 시장이 앞선 날로 종목을 앞당겨 ffill하면 SEG_* 창이 오염**됩니다. 규칙:
-
-*   패널 정렬은 `harmonize_calendar` (**coverage 미적용**): 종목(컬럼)별 **마지막 실거래일(`last_valid_index`) 너머는 NaN**으로 되돌림. 상장·FX로 짧아진 시계열을 긴 공통 달력 커버리지 미달로 **탈락시키지 않음** (v1.13.16).
-*   수익률·변동성 헬퍼(`returns_pct` 등)도 **그 종목의 마지막 유효 관측**을 기준으로 창을 잡음.
-*   FMS `calculate_fms`는 이 패널 정책을 사용합니다 (교차 시장 trailing phantom 봉 금지).
-*   백테스트/몬테카를로 시작일은 FX 이력 하한(약 2016-11-17) + 유니버스 워밍업(~200영업일) 이후: `MIN_BACKTEST_START` (`src/logic/sim_bounds.py`).
+`harmonize_calendar`는 coverage 미적용(v1.13.16). 백테스트 시작 ≥ `MIN_BACKTEST_START`.
 
 ---
 
-## 2. 순위 산정: 금융 모멘텀 점수 (FMS)
+## 2. 순위 산정: FMS (`alive_pullback_v5`)
 
-스크리닝을 통과한 종목은 Momentum **v5.0.0 `alive_pullback`** 비선형 FMS로 매일 순위가 매겨집니다. 구현 SSOT: `src/logic/fms_features.py` (`PRODUCTION_ALIVE_PULLBACK_PARAMS`, 캘리브레이션 세션 `cal_fms_20260730_190637` / round-2b MC). 진입점: `FMSCalculator.calculate_fms` (`src/logic/analysis.py`).
+스크리닝 통과 종목은 Momentum **`alive_pullback`** 절대 점수로 순위가 매겨집니다. SSOT: `src/logic/fms_features.py`. 진입: `FMSCalculator.calculate_fms`.
 
-### Momentum 앱과의 정합
-
-*   미국·일본(`.T`)·홍콩(`.HK`)은 FMS 피처 계산 시 **원화 환산 가격**을 씁니다(US: USDKRW, JP: JPYKRW, HK: HKDKRW=`USDKRW/HKDUSD`). 한국은 원화 OHLC 그대로입니다.
-*   v5는 **절대 점수**입니다. 예전처럼 관심종목/적립(`ACCUMULATING`) 보유 집합으로 Z-score 평균·표준편차를 잡는 방식은 **점수에 쓰이지 않습니다.** (`reference_tickers` 인자는 백테스터 API 호환용으로만 남아 있습니다.)
-*   **현금·적립 예산·청산 임계값·equity는 KRW**입니다. 체결 수량·예수금·평가액은 현지통화 가격 × 당일 FX로 환산합니다. 손절·트레일링용 평단가/OHLC는 **상장통화**를 유지합니다.
-*   FMS는 **Adj Close**(있으면) 기준, 손절·시가 체결·Close 추세 규칙은 캐시 **OHLC** 기준입니다. 분할 등이 캐시에 안 맞으면 점수와 리스크 신호가 어긋날 수 있습니다.
-
-### 핵심 구조 (사람이 읽는 요약)
-
-점수는 “유니버스 상대 순위용 Z합”이 아니라, **최근 약 3개월 가격 경로**를 비중첩 구간으로 나눈 뒤 비선형으로 합산한 절대 점수입니다.
-
-*   **최근·중기·이전 구간 수익**: 최근 5일 / 그 직전~21일 / 21~63일 구간의 단순 수익률(`SEG_RET_0_5`, `SEG_RET_5_21`, `SEG_RET_21_63`).
-*   **이전 추세 지지**: 21~63일 구간이 양수이면 “이전 상승 지지”로 가산(`PRIOR_SUPPORT_SIGN`).
-*   **살아 있는 조정(alive pullback)**: 중기 조정이 있으면서 최근이 회복하는 패턴(`MID_DIP_RECOVERY`)과 최근 양수 구간에 softplus·`alive_boost`로 가산.
-*   **절대 수익·품질 바닥**: 3개월 수익률(`R_3M`), 추세 매끄러움(`R2_3M`), 최근 상승 일수, 추세 효율 보상 등으로 “바닥 수익이 있는 우상향”을 우대.
-*   **패널티**: 큰 상승 뒤 정체(`STALE_AFTER_RUN`), 최근 수익이 하루 급등에 쏠린 경우(`RECENT_JUMP_SHARE_5D`)는 분모 쪽으로 점수를 깎음.
-
-구버전(상대 Z + R₆M 게이트 + Pos−Neg 가중 합)은 폐기되었습니다. FMS 숫자 스케일이 예전과 다르므로, 전략 규칙은 **결합 순위 상위 20**과 **절대 컷(7.5 / 4.5 / 편출 1.5)** 을 쓰고, 구버전 점수 절대값과 직접 비교하면 안 됩니다.
-
-### 거래적합성 (Tradeable / Filter_Status)
-
-Momentum v5.1.0 계약: **FMS는 항상 순수 `alive_pullback` 점수**이며 `-999`로 덮어쓰지 않습니다. 실격은 `Tradeable == False` + `Filter_Status`로만 표현합니다.
-
-*   **치명적 변동성**: 최근 63일 안에 일일 True Range / 전일종가 비율이 30%를 넘는 날.
-*   **반복 하방 리스크**: 최근 20일 안에 `(저가 / 당일 MED3(종가) - 1) < -7%` 인 날이 **4일 이상** (Momentum v5.0.15: 3일 종가 중앙값, `shift` 없이 최신 가용 Close까지 포함).
-*   **신규 편입**: Top20 **AND** `Tradeable == True` (프로덕션 Score B / `gate_vol_cap` 비활성 — v1.16.0).
-*   **일일 적립**: `FMS ≥ 1.5` 이고 `Tradeable == False`이면 예산 **0 KRW**(적립중단). `FMS < 1.5`는 우선순위 2 추세 이탈(편출)로 처리합니다.
+*   US/JP/HK는 원화 환산 가격으로 피처 계산; 현금·적립·청산 임계·equity는 KRW.
+*   **Tradeable / Filter_Status**: FMS는 −999로 덮지 않음. 신규 편입 = Top20 **AND** `Tradeable`.
+*   절대 컷: 적립 **7.5 / 4.5**, 편출 **1.5** (BackTest 소유).
 
 ---
 
-## 3. 매매 규칙 (Trading Rules)
+## 3. 상태전이도 (코드 `get_orders` 순서)
 
-### A. 포지션 제한 및 자금 배분
-*   **최대 매일 적립(Accumulating) 종목 수**: 100개로 엄격히 제한됩니다. 이 한도에 도달하면 신규 진입을 위한 '유동성 강제 청산(청산 전환)' 루틴이 발동되어 하위 모멘텀 종목을 자리를 비우기 위해 강제 청산시킵니다. (보유 중이더라도 청산 중인 종목은 이 100개 제한(슬롯)에 포함되지 않으며 빈자리로 간주되어 즉시 새로운 모멘텀 종목을 교체 편입할 수 있습니다).
-*   **자금 투입**: 종목의 순수 FMS 절대 컷(및 Tradeable)에 따라 매일 동적으로 다르게 피라미딩(추가 적립)을 진행합니다.
+Day-T 평가 순서: **① 하드스탑 → ② 트레일링 → ③ Rescue → ④ 추세편출·§3.B 적립 → ⑤ Top-20 신규 → ⑥ force_liquidity(+슬롯 재충전) → ⑦ LIQ 분할매도 → ⑧ BUY 발행**.
 
-### B. 매수 로직 (진입 및 적립)
-*   **신규 진입 편입**: **미보유** 후보를 FMS 높은 순으로 검토한다. 각 후보에 대해 **「현재 `ACCUMULATING` 종목 + 이미 당일 편입 확정한 종목 + 해당 후보」** 집합에서 FMS 순위를 매겼을 때 **그 후보가 상위 20위 이내**이면, 빈 슬롯(최대 100)이 남을 때만 편입한다. **거래적합성:** `Tradeable == False`면 편입 거부. **적립 대상(FMS ≥ 4.5, tv > 0)** 일 때만 편입한다. (v1.16.0: 프로덕션에서 `Vol20_Ann` Score B 게이트 제거; 랩에서 `gate_vol_cap` 주입 가능.) 편입이 확정되면 그 종목을 이후 순위 산정에 `ACCUMULATING`으로 포함한다. (`LIQUIDATING` 분할매도 중단은 아래 Rescue — Top20 편입과 별개.)
-*   **일일 차등 적립 (Accumulation)**: 종목별 **순수 FMS(+ Tradeable)** 절대 컷으로 매일 매수 금액을 할당합니다. (코호트 순위·중앙값 비교 없음; BackTest 자체 컷 `7.5` / `4.5` / 편출 `1.5` — v1.20.0 기준선)
-    *   **FMS ≥ 7.5** 이고 `Tradeable == True`: 매일 **300,000 KRW** 상당 매수.
-    *   **4.5 ≤ FMS < 7.5** 이고 `Tradeable == True`: 매일 **200,000 KRW** 상당 매수.
-    *   **1.5 ≤ FMS < 4.5** 이거나 (**FMS ≥ 1.5** 이고 **`Tradeable == False`**): 매일 **0 KRW** (적립중단). 상태는 `ACCUMULATING`을 유지하며 이 단계만으로 편출하지 않습니다.
-    *   *참고: 1주 가격이 일 적립액(FMS ≥ 7.5 구간 30만 / 4.5~7.5 구간 20만)을 초과할 경우 각 배정 기준액에 +90,000 KRW의 한도를 두어, 이를 초과 시 매수 대상에서 제외합니다 (예: 30만원 대상은 39만원 초과, 20만원 대상은 29만원 초과 시 당일 1주 매수 포기). 단, 편입 제외는 편출(청산)이 아니며, 이미 보유 중이라면 `ACCUMULATING` 상태 그대로 보유하며 손절매/트레일링 모니터링을 지속합니다. 적립중단(0원)도 동일하게 보유·감시만 합니다.*
-*   **예수금 부족 시 매수 우선순위**: 당일 할당된 적립 금액을 모두 매수하기에 계좌 잔고(예수금)가 부족할 경우, 신규 진입 및 기존 보유 종목을 통틀어 **당일 FMS 점수가 가장 높은 종목부터 우선적으로 매수 체결**을 집행합니다. (단기 모멘텀 극대화)
+```mermaid
+stateDiagram-v2
+    [*] --> OUT
 
-### C. 매도 로직 (위험 관리 및 탈출)
+    state "OUT 미보유" as OUT
+    state "ACCUM 적립\nFMS≥7.5→90만 / ≥4.5→60만" as ACCUM_BUY
+    state "ACCUM 관망\n1.5≤FMS<4.5 또는 !Tradeable\ntv=0 · 슬롯 점유" as ACCUM_HOLD
+    state "LIQ trend_exit\nFMS<1.5 · Rescue 가능" as LIQ_TREND
+    state "LIQ force_liquidity\n슬롯≥25 또는 현금부족\nRescue 불가" as LIQ_FORCE
 
-**우선순위 1: 위험 관리 (손절매)**
-*이 규칙은 다른 모든 규칙보다 우선하며, 장중 실시간으로 모니터링 및 집행됩니다.*
-1.  **하드 손절 (Hard Stop)**:
-    *   **조건**: 장중 저가(Low) $\le$ 평균단가 $\times$ 0.88 (-12% 손실).
-    *   **행동**: **장중 즉시 전량 매도** (Intraday Market Sell).
-    *   **체결가**: $min(시가, 손절가)$ (갭락 발생 시 시가 체결, 아니면 손절가 체결).
-2.  **트레일링 스탑 (Trailing Stop)**:
-    *   **기준 지표**: 최근 3거래일 종가의 중앙값 (3-Day Rolling Median of Close).
-    *   **발동 (Activation)**: (전일 기준 3일 종가 중앙값) $\ge$ 평균단가 $\times$ 1.07 (+7% 수익 도달 시).
-    *   **트리거 (Trigger)**: 이후 장중 저가(Low) $\le$ (진입 후 추적한 3일 종가 중앙값 고점) $\times$ 0.93 (고점 대비 -7% 하락 시).
-    *   **행동**:
-        1.  보유 수량의 **50% 장중 즉시 매도**.
-        2.  매도를 통해 가장 먼저 진입한 주식들이 소진(FIFO 방식)되면서 새로운 **평균단가**가 산출됩니다. 이 평단가를 이탈(-12%)하면 하드 스탑(손절)이 성립됩니다.
-        3.  고점(High Watermark)은 **체결가가 아니라** 당일 계산에 쓴 **최신 3일 종가 중앙값**으로 리셋됩니다. 리셋된 3일 종가 중앙값이 새 평단가의 +7%를 상회할 때만 트레일링 감시가 다시 켜집니다.
+    OUT --> ACCUM_BUY: Top20+Tradeable+tv>0+빈슬롯
+    ACCUM_BUY --> ACCUM_HOLD: 밴드하락 / !Tradeable
+    ACCUM_HOLD --> ACCUM_BUY: FMS≥4.5+Tradeable
+    ACCUM_BUY --> LIQ_TREND: FMS < 1.5
+    ACCUM_HOLD --> LIQ_TREND: FMS < 1.5
+    ACCUM_BUY --> LIQ_FORCE: force_liq Group1/2
+    ACCUM_HOLD --> LIQ_FORCE: force_liq Group1/2
+    LIQ_TREND --> ACCUM_HOLD: Rescue FMS≥1.5
+    LIQ_TREND --> ACCUM_BUY: Rescue 후 FMS≥4.5+Tradeable
+    LIQ_TREND --> OUT: 분할/전량 청산
+    LIQ_FORCE --> OUT: 분할/전량 청산 (재편입은 OUT→신규만)
 
-**우선순위 2: 추세 이탈 (청산 전환)**
-*   **조건**: 당일 순수 **FMS < 1.5** (`Tradeable`과 무관).
-*   **행동**: 상태를 `ACCUMULATING`에서 `LIQUIDATING`으로 전환.
+    ACCUM_BUY --> OUT: HS Close-12pct next Open
+    ACCUM_HOLD --> OUT: HS Close-12pct next Open
+    LIQ_TREND --> OUT: HS Close-12pct next Open
+    LIQ_FORCE --> OUT: HS Close-12pct next Open
 
-**청산 중단 (Rescue — 분할매도 중단)**
-*   **조건**: **우선순위 2(`FMS < 1.5`)로 청산 전환된** `LIQUIDATING` 종목(당일 신규 전환된 `newly_liquidating` 제외)의 당일 순수 **FMS ≥ 1.5**. Top20·슬롯·vol 게이트와 **무관**합니다. (단, **우선순위 3 유동성·슬롯 강제 청산**으로 전환된 종목은 현금·슬롯 확보 목적상 이 자동 복구 대상에서 제외합니다. 신규 진입 편입 경로가 아님.)
-*   **행동**: 상태를 `ACCUMULATING`으로 복구해 **잔여 분할 매도를 중단**합니다. 이후 당일·이후 매수 금액은 **위 일일 차등 적립(§3.B)** 과 동일합니다 — `1.5 ≤ FMS < 4.5`(또는 `Tradeable == False`)면 **0원(적립중단·보유만)**; `4.5 ≤ FMS < 7.5`이고 `Tradeable == True`면 200k; `FMS ≥ 7.5`이고 `Tradeable == True`면 300k.
+    ACCUM_BUY --> ACCUM_BUY: Trail +7/-7 50pct
+    ACCUM_HOLD --> ACCUM_HOLD: Trail +7/-7 50pct
+    LIQ_TREND --> LIQ_TREND: Trail +7/-7 50pct
+    LIQ_FORCE --> LIQ_FORCE: Trail +7/-7 50pct
+```
 
-**우선순위 3: 슬롯 교체 또는 유동성 강제 청산 (청산 전환)**
-*   **조건**: 다음 두 가지 중 *하나라도* 해당하는 경우 발동됩니다:
-    1. (현재 보유 현금 + *금일 청산 예정 종목의 매도 대금*) < 모든 '매수 중' 포지션의 일일 매수 필요 금액.
-    2. '매수 중(ACCUMULATING)' 종목 수가 최대 보유 한도(100개)에 도달한 경우 (신규 편입을 위한 슬롯 확보 목적).
-*   **행동** (하루 최대 10종목까지만 신규 청산 대상으로 지정):
-        1.  **추세 낙오 종목 먼저 식별**: **당일(Day T) 종가**가 50일 지수이동평균과 20일 지수이동평균의 중간값(1/2)보다 낮아진 종목이 있으면 우선 청산 전환합니다.
-        *   *(예외)*: `Tradeable == False`인 종목이라도 그 가격이 이동평균 중간값(1/2)보다 높다면, 이 단계(Group 1)에서는 제외합니다.
-    2.  **FMS 하위 50% · 평가액 소액 우선**: 위의 1번을 마치고도 유동성이 여전히 필요하다면, **같은 `ACCUMULATING` 집합 기준 순수 FMS 하위 50%**(중앙값 미만) 종목 중에서 **당일 종가 기준 평가액(KRW)**(`보유수량 × 종가 × FX`)이 가장 작은 순으로, 하루 제한 10개 한도 내에서 순차적으로 청산 전환합니다. 하위 50% 밖으로는 확장하지 않습니다.
+**전 상태 공통 이벤트**
 
+1. **트레일링 (±7%, 장중)**: 전일 MED3 ≥ 평단×1.07 이면 감시; Low ≤ HWM×0.93 이면 **당일 즉시 50%** 매도 후 HWM을 당일 기준 MED3로 리셋. 상태(ACCUM/LIQ)는 유지(1주 전량이면 OUT).
+2. **하드스탑 (최우선, 종가 −12%)**: Close ≤ 평단×0.88 → 당일 추가 매수 차단, **다음 영업일 시가 전량 청산** → OUT. (`LIQUIDATING` 중에도 동일 적용.)
 
 ---
 
-## 4. 집행 로직 (청산 매도)
+## 4. 매매 규칙 요약
 
-포지션이 `LIQUIDATING` 상태로 전환되면, 보유 규모에 따라 매도 방식이 달라집니다:
+### A. 슬롯 · 자금
 
-*   **소형 포지션** (총 평가액 $\le$ 1,000,000 KRW):
-    *   **행동**: 매일 **200,000 KRW** 상당을 매도.
-    *   **매도 실행**: 매일 계산된 수량만큼 익일 시가(Open)로 매도.
-*   **대형 포지션** (총 평가액 > 1,000,000 KRW):
-    *   **행동**: *청산 개시 시점의 총 수량*의 **1/20** 씩 매일 매도. (20일에 걸친 분할 매도).
+| 개념 | 규칙 |
+|---|---|
+| **ACCUM 슬롯** | 최대 **25**. `ACCUMULATING`만 점유. `LIQUIDATING`·당일 전량 청산(하드/풀트레일)은 슬롯에서 제외 → 같은 날 신규 편입 가능. |
+| **전체 보유 수** | ACCUM + LIQ 합. 슬롯 한도와 다름. |
+| **force_liq_on_cap** | 기본 **True**: 슬롯 포화 **또는** 현금 부족 시 Priority-3. |
+
+### B. 매수 (신규 · 적립)
+
+*   **신규**: 미보유 · Top20(결합 FMS) · `Tradeable` · tv>0(FMS≥4.5) · 빈 ACCUM 슬롯.
+*   **일일 적립** (`Tradeable` 필요):
+    *   FMS ≥ 7.5 → **900,000 KRW**
+    *   4.5 ≤ FMS < 7.5 → **600,000 KRW**
+    *   1.5 ≤ FMS < 4.5 또는 !Tradeable → **0** (관망, 슬롯 유지)
+*   +90k 1주 가격 캡: 고티어 99만 / 중티어 69만 초과 시 당일 매수 포기(편출 아님).
+*   예수금 부족 시 FMS 높은 순 체결.
+
+### C. 매도 · 위험
+
+**우선순위 1 — 하드스탑**
+
+*   조건: **종가** ≤ 평단 × 0.88.
+*   행동: 당일 ACCUM 차단; `execution_price=None` → **익일 시가** 전량 매도.
+*   (랩) `intraday_low` / `daily_close` / 장중 가드는 opt-in.
+
+**우선순위 1b — 트레일링**
+
+*   발동: 전일 3일 종가 중앙값 ≥ 평단 × 1.07.
+*   트리거: 장중 Low ≤ HWM × 0.93 → 50% 즉시 매도 · HWM 리셋.
+
+**우선순위 2 — 추세 편출 (`trend_exit`)**
+
+*   FMS < 1.5 → `LIQUIDATING`.
+*   **Rescue**: `trend_exit`만, 당일 신규 전환 제외, FMS ≥ 1.5 → ACCUM 복구 후 §3.B 컷 적용.
+
+**우선순위 3 — 강제 순환 (`force_liquidity`)**
+
+*   현금 부족 **또는** ACCUM 슬롯 ≥ 25 (`force_liq_on_cap`).
+*   Group1(종가 < EMA mid) → Group2(FMS 하위 50%·소액 우선), 하루 최대 10종.
+*   **Rescue 불가** (슬롯/현금 핑퐁 방지). 전량 0주 후 삭제 → 재진입은 **미보유 Top20 경로만**.
+
+### D. 분할매도 (`LIQUIDATING`)
+
+*   소형(개시 평가 ≤ 1M): 매일 **200,000 KRW** · 익일 시가.
+*   대형: 개시 수량의 **1/20**/일.
+*   HS/트레일은 편출 중에도 동일 작동.
 
 ---
 
 ## 5. 시뮬레이션 프로토콜
 
-*   **시드 포지션 (백테스트 전용)**: 시뮬레이션 첫 결정일에 `VOO` / `QQQ` / `IAU` / `102110.KS` 에 대해 각 **10,000,000 KRW** 상당의 초기 매수 주문을 주입합니다(벤치·환노출 앵커). 이후에는 일반 `ACCUMULATING` 규칙(적립·손절·청산)을 따릅니다. 라이브 매매 시드와는 별개입니다.
-*   **의사결정 시점**: 모든 신호(FMS·편입/편출·청산 전환)는 **당일(Day T) as-of** 데이터로 생성됩니다. 해당 시장이 휴장이어도 **결정은 수행**하며, 가격은 그 종목의 마지막 실거래일 봉을 씁니다.
-*   **체결 시점**: 일반 주문은 **다음 개장일 시가(Open)** 에 체결됩니다. 해당 티커에 그 날짜 봉이 없으면(휴장) **체결만 미루고** 주문을 유지합니다.
-    *   **장부 분리**: Day T 히스토리(현금·equity)는 **T+1 시가 체결 전에** 기록합니다. 익일 시가 체결은 다음 루프 시작 시에 반영됩니다.
-    *   **처리 순서 명확화**: 같은 개장일에 여러 주문을 체결할 때 엔진은 **"편출 매도 대금을 예수금에 반영한 뒤, 그 예수금으로 편입 매수"** 순서로 작동합니다.
-*   **장중 즉시 주문**: 하드/트레일링 손절처럼 `execution_price`가 붙은 주문은 **당일 실세션이 있을 때만** Day T에 체결됩니다. 휴장일이면 장중 손절 체결은 하지 않습니다.
-*   **슬롯 교체**: 유동성/한도 때문에 `LIQUIDATING`으로 바꾼 뒤, **같은 Day T** 에 비운 ACCUMULATING 슬롯으로 **결합 FMS 상위 20 편입 규칙**으로 신규 편입을 다시 채웁니다(결정은 당일, 체결은 다음 개장 시가).
-*   **슬리피지/수수료**: 현재 시뮬레이션에서는 미반영 (보수적인 진입/청산 로직에 포함된 것으로 가정).
+*   **시드** (백테스트 전용): 첫 결정일 VOO/QQQ/IAU/102110.KS 각 1,000만 KRW.
+*   **결정**: Day T as-of. **체결**: 일반·익일 시가; 장중 트레일/즉시 하드(랩)는 당일 세션 봉이 있을 때만.
+*   **장부**: Day T equity는 T+1 시가 체결 전 기록. 같은 날 SELL→BUY 순서.
+*   **슬리피지/수수료**: 미반영.
+
+---
+
+## 6. 구현 참조
+
+*   엔진: `src/logic/strategy.py` (`StrategyEngine`), `src/engine/backtester.py`
+*   대시보드 실행: `python -m src.main` (전략 인자 없음 → 프로덕션 N2 기본)
+*   하니스: `tests/test_n2_production_defaults.py`, v1.20 골든은 `tests/harness/legacy_v120.py` 명시 kwargs

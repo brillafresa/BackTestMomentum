@@ -7,10 +7,9 @@ Prove that ``StrategyEngine._get_target_value`` maps pure FMS (+ Tradeable)
 to the per-tier daily budget using absolute FMS cuts (7.5 / 4.5, trend exit
 1.5). Cohort rank / median is not used.
 
-v1.20.0 baseline (v1.15.x amounts restored): the *high* FMS tier (>= 7.5)
-gets 300,000 KRW and the *mid* FMS tier (4.5 <= FMS < 7.5) gets 200,000 KRW.
-Amounts live in ``ACCUM_BUDGET_*_FMS_KRW`` constants (tier-named, amount-free)
-so they can be tuned without renaming anything.
+v1.22.0 N2 production: the *high* FMS tier (>= 7.5) gets 900,000 KRW and the
+*mid* FMS tier (4.5 <= FMS < 7.5) gets 600,000 KRW. Amounts live in
+``ACCUM_BUDGET_*_FMS_KRW`` constants (tier-named, amount-free).
 
 How to run
 ----------
@@ -20,8 +19,8 @@ From repo root (no network / no DataFetcher)::
 
 Contract
 --------
-- FMS >= 7.5 and Tradeable → 300,000 KRW (high FMS tier)
-- FMS >= 4.5 (and < 7.5) and Tradeable → 200,000 KRW (mid FMS tier)
+- FMS >= 7.5 and Tradeable → 900,000 KRW (high FMS tier)
+- FMS >= 4.5 (and < 7.5) and Tradeable → 600,000 KRW (mid FMS tier)
 - Else (incl. 1.5 <= FMS < 4.5, or Tradeable False with FMS >= 1.5) → 0
 - Missing / non-finite FMS → 0
 - Baseline guards: FMS cuts 7.5 / 4.5 / exit 1.5, liquidation pace
@@ -37,8 +36,8 @@ import pandas as pd
 from src.logic.entry_gate import GATE_NONE, EntryGateConfig
 from src.logic.strategy import StrategyEngine
 
-HIGH_TIER_KRW = 300_000.0  # FMS >= 7.5
-MID_TIER_KRW = 200_000.0  # 4.5 <= FMS < 7.5
+HIGH_TIER_KRW = 900_000.0  # FMS >= 7.5
+MID_TIER_KRW = 600_000.0  # 4.5 <= FMS < 7.5
 
 
 def _fms(scores: Dict[str, float]) -> pd.DataFrame:

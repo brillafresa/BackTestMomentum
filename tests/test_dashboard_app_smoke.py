@@ -61,3 +61,5 @@ def test_app_renders_run_controls_and_run_mode(tmp_path, monkeypatch):
     assert at.button(key="run_start").disabled is False
     captions = [c.value for c in at.caption]
     assert any("지정 날짜" in c and "2024-12-16" in c for c in captions), captions
+    assert any("프로덕션 기본(N2)" in c for c in captions), captions
+    assert any("전략 설정" in c and "daily_close_next_open" in c for c in captions), captions

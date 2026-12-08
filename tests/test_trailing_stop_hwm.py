@@ -154,7 +154,7 @@ def test_hard_stop_uses_12pct_not_7pct() -> None:
     )
     day = df.index[-1]
     avg = 100.0
-    engine = StrategyEngine()
+    engine = StrategyEngine(hard_stop_mode="intraday_low")
     fms = pd.DataFrame({"FMS": [1.0]}, index=["X"])
 
     # Between old −7% and new −12%: no hard stop

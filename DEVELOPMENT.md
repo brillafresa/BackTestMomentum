@@ -20,7 +20,8 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 
 | Area | What it protects | How to verify |
 |------|------------------|---------------|
-| ACCUM budget absolute cuts | `_get_target_value` FMS ≥7.5→300k / ≥4.5→200k / else 0 (+Tradeable; v1.20.0 baseline); amount-free constant names; exit / liq-pace / stop guards | `pytest tests/test_accum_budget_tiers.py -q` |
+| ACCUM budget absolute cuts | `_get_target_value` FMS ≥7.5→900k / ≥4.5→600k / else 0 (+Tradeable; N2 / v1.22.0); max_positions=25; hard_stop next-open; amount-free constant names | `pytest tests/test_accum_budget_tiers.py tests/test_n2_production_defaults.py -q` |
+| N2 production defaults / Step 4–5 knobs | Bare engine = 900k/600k, slots 25, next-open HS; lab opt-ins; v1.20 golden via legacy kwargs | `pytest tests/test_n2_production_defaults.py tests/test_step4_engine_optins.py tests/test_step45_next_open.py tests/test_step5_trailing_guard.py -q` |
 | +90k price cap per tier | One-share cap = tier budget + 90k (390k high / 290k mid) | `pytest tests/test_strategy_doc_parity.py -q -k price` |
 | Trend exit FMS&lt;1.5 | Priority-2 ACCUM→LIQUIDATING (v1.20.0 cut) | `pytest tests/test_trend_exit_gate.py tests/test_trend_exit_cut.py -q` |
 | Leveraged/inverse policy | Momentum v5.2.1 mirror: curated US L&I, KRX label, HK codes, Korean keywords, fail-open denylist; master list + daily universe | `pytest tests/test_leveraged_inverse_policy.py tests/test_policy_source_integrity.py -q` |
@@ -43,6 +44,10 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 | Fixed-date run | Weekend snap, data/warm-up bounds, CLI exit 2, `run_mode` metadata, manifest + registry, dashboard preview/disabled start, PID helpers | `pytest tests/test_run_period.py tests/test_run_cli_args.py tests/test_run_manifest.py tests/test_dashboard_run_controls.py tests/test_fixed_date_smoke.py -q` |
 | Dashboard app smoke | Whole `app.py` renders from mock state (imports, run controls, run-mode caption); no network | `pytest tests/test_dashboard_app_smoke.py -q` |
 | Harness output isolation | Tests never write repo `logs/` (conftest `tmp_path` cwd; `Backtester(log_dir=...)`) | `pytest tests/test_harness_log_isolation.py -q` |
+
+**2026-12-08 (v1.22.0):** Promote N2 to production defaults (900k/600k, max_positions=25, `daily_close_next_open` hard stop). FMS unchanged. v1.20.0 golden preserved via `tests/harness/legacy_v120.py`. How verified: harness-first then full pytest + `--strict-fms`. Docs: `STRATEGY_DESCRIPTION.md` rewrite.
+
+**2026-12-07 (v1.21.0):** Step 3B–5 research plumbing (opt-in formulas, FMS cache, engine knobs, next-open HS, trailing/guard). Defaults stayed v1.20 until v1.22. Harnesses: `test_step25_*`, `test_step4_*`, `test_step45_*`, `test_step5_*`; lab under `research/fms_lab/`.
 
 **2026-12-07 (v1.20.0):** Stable baseline as a forward change from v1.19.0 (no reset). Restored v1.15.x values: ACCUM 300k (FMS ≥7.5) / 200k (4.5–7.5), trend exit and Rescue at 1.5, liquidation 200k/day small and 1/20 large (small/large threshold 1M unchanged since v1.15.x). `check_momentum_sync.py` split into `[Policy & Universe Sync]` (pinned sha256 + Momentum HEAD drift, must match) and `[FMS Logic Sync]` (static score-contract comparison; DIVERGED warns, `--strict-fms` enforces); the removed Momentum `FMS_ACTION_CUT_*` comparison is gone. One-off `scripts/analyze_post_hardstop.py` deleted. Pre-push sweep removed dead script constants/aliases and unused imports (see CHANGELOG) and fixed the stale README Z-score paragraph. How verified: tests updated first (41 failed), then green; checker reports both sections IN SYNC against Momentum v5.3.0. Harnesses: `test_accum_budget_tiers`, `test_trend_exit_cut` (renamed from `test_trend_exit_cut_075`), `test_strategy_doc_parity`, `test_momentum_sync_logic`.
 

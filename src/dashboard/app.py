@@ -146,6 +146,24 @@ else:
         _text += f" · 요청 시작 {_period.get('requested_start')} ({_period['snap_reason']})"
     st.caption(_text)
 
+# Strategy strip from run metadata (_fms_meta written by Backtester).
+_ah = metadata.get("accum_high_krw")
+_am = metadata.get("accum_mid_krw")
+_mp = metadata.get("max_positions")
+_hs = metadata.get("hard_stop_mode")
+_ts = metadata.get("trailing_stop_mode")
+_fl = metadata.get("force_liq_on_cap")
+_fid = metadata.get("fms_formula_id")
+if any(x is not None for x in (_ah, _am, _mp, _hs)):
+    def _krw(x):
+        return f"{int(float(x)):,}" if x is not None else "?"
+
+    st.caption(
+        f"전략 설정 ({APP_VERSION}): ACCUM {_krw(_ah)}/{_krw(_am)} KRW · "
+        f"슬롯 {_mp} · hard_stop={_hs} · trail={_ts} · "
+        f"force_liq_on_cap={_fl} · formula={_fid or 'alive_pullback_v5'}"
+    )
+
 # --- CHARTS ---
 # End-of-run PNG/HTML copies are also written by the engine to
 # logs/chart_snapshots/<simulation_id>/run_<N>/ (see src/engine/chart_export.py).

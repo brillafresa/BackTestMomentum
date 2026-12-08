@@ -15,7 +15,8 @@ from src.logic.currency import (
 )
 from src.logic.fms_fingerprint import fingerprint_metadata
 from src.logic.fms_features import PRODUCTION_FORMULA_ID
-from src.logic.entry_gate import EntryGateConfig
+from src.logic.fms_lab.formulas_step25 import is_step25_formula, step25_fingerprint_params
+from src.logic.entry_gate import GATE_NONE, EntryGateConfig
 from src.data.storage import StorageManager
 from src.data.fx_loader import load_fx_for_fms
 from src.logic.sim_bounds import MIN_BACKTEST_START
@@ -43,7 +44,19 @@ class Backtester:
                  entry_gate: Optional[EntryGateConfig] = None,
                  write_snapshots: bool = True,
                  run_meta: Optional[Dict] = None,
-                 log_dir: str = "logs"):
+                 log_dir: str = "logs",
+                 fms_provider=None,
+                 write_state: bool = True,
+                 accum_high_krw: Optional[float] = None,
+                 accum_mid_krw: Optional[float] = None,
+                 max_positions: Optional[int] = None,
+                 hard_stop_mode: Optional[str] = None,
+                 force_liq_on_cap: Optional[bool] = None,
+                 intraday_hard_stop_guard_pct: Optional[float] = None,
+                 trailing_stop_mode: Optional[str] = None,
+                 trailing_intraday_guard_pct: Optional[float] = None,
+                 trail_activation_pct: Optional[float] = None,
+                 trail_drop_pct: Optional[float] = None):
         
         start_ts = pd.Timestamp(start_date)
         end_ts = pd.Timestamp(end_date)
@@ -73,16 +86,32 @@ class Backtester:
             entry_gate if entry_gate is not None else EntryGateConfig.production()
         )
         self.write_snapshots_enabled = bool(write_snapshots)
+        # False: skip the daily full-history JSON dump (state still written on the last day).
+        self.write_state_enabled = bool(write_state)
+        # Opt-in replay of memoized universe + FMS (``src.engine.fms_cache.CachedFmsProvider``).
+        self.fms_provider = fms_provider
+        if fms_provider is not None:
+            want = fms_formula_id or PRODUCTION_FORMULA_ID
+            if getattr(fms_provider, "formula_id", None) != want:
+                raise ValueError(
+                    f"fms_provider formula {getattr(fms_provider, 'formula_id', None)!r} "
+                    f"!= backtester formula {want!r}"
+                )
+            if self.entry_gate.gate_id != GATE_NONE:
+                raise ValueError("fms_provider replay supports entry gate 'gate_none' only")
         # Run mode / requested+applied period (v1.18.0): "random", "fixed_date", or "unspecified".
         self.run_meta: Dict = dict(run_meta) if run_meta else {"run_mode": RUN_MODE_UNSPECIFIED}
-        self._fms_meta = {
-            **fingerprint_metadata(
-                fms_params,
-                fms_session_id=fms_session_id,
-                formula_id=fms_formula_id or PRODUCTION_FORMULA_ID,
-            ),
-            **self.entry_gate.to_meta(),
-        }
+        # Step 4/5 opt-in portfolio knobs (None → StrategyEngine production defaults).
+        self.accum_high_krw = accum_high_krw
+        self.accum_mid_krw = accum_mid_krw
+        self.max_positions = max_positions
+        self.hard_stop_mode = hard_stop_mode
+        self.force_liq_on_cap = force_liq_on_cap
+        self.intraday_hard_stop_guard_pct = intraday_hard_stop_guard_pct
+        self.trailing_stop_mode = trailing_stop_mode
+        self.trailing_intraday_guard_pct = trailing_intraday_guard_pct
+        self.trail_activation_pct = trail_activation_pct
+        self.trail_drop_pct = trail_drop_pct
 
         self._fx_usdkrw = fx_usdkrw
         self._fx_jpykrw = fx_jpykrw
@@ -96,11 +125,62 @@ class Backtester:
         
         self.positions: Dict[str, Position] = {}
         self.history = []
+        # Append-only ledgers for reporting (never read by decisions).
+        self.fills: List[Dict] = []
+        self.status_events: List[Dict] = []
         self._pending_orders: List[Order] = []
         
         # Logic Components
         self.universe_sim = UniverseSimulator(storage)
-        self.strategy = StrategyEngine(entry_gate=self.entry_gate)
+        strat_kwargs = {"entry_gate": self.entry_gate}
+        if max_positions is not None:
+            strat_kwargs["max_positions"] = int(max_positions)
+        if accum_high_krw is not None:
+            strat_kwargs["accum_high_krw"] = float(accum_high_krw)
+        if accum_mid_krw is not None:
+            strat_kwargs["accum_mid_krw"] = float(accum_mid_krw)
+        if hard_stop_mode is not None:
+            strat_kwargs["hard_stop_mode"] = hard_stop_mode
+        if force_liq_on_cap is not None:
+            strat_kwargs["force_liq_on_cap"] = bool(force_liq_on_cap)
+        if intraday_hard_stop_guard_pct is not None:
+            strat_kwargs["intraday_hard_stop_guard_pct"] = float(
+                intraday_hard_stop_guard_pct
+            )
+        if trailing_stop_mode is not None:
+            strat_kwargs["trailing_stop_mode"] = trailing_stop_mode
+        if trailing_intraday_guard_pct is not None:
+            strat_kwargs["trailing_intraday_guard_pct"] = float(
+                trailing_intraday_guard_pct
+            )
+        if trail_activation_pct is not None:
+            strat_kwargs["trail_activation_pct"] = float(trail_activation_pct)
+        if trail_drop_pct is not None:
+            strat_kwargs["trail_drop_pct"] = float(trail_drop_pct)
+        self.strategy = StrategyEngine(**strat_kwargs)
+
+        self._fms_meta = {
+            **fingerprint_metadata(
+                (
+                    step25_fingerprint_params(fms_formula_id)
+                    if fms_params is None and is_step25_formula(fms_formula_id)
+                    else fms_params
+                ),
+                fms_session_id=fms_session_id,
+                formula_id=fms_formula_id or PRODUCTION_FORMULA_ID,
+            ),
+            **self.entry_gate.to_meta(),
+            "accum_high_krw": float(self.strategy.ACCUM_BUDGET_HIGH_FMS_KRW),
+            "accum_mid_krw": float(self.strategy.ACCUM_BUDGET_MID_FMS_KRW),
+            "max_positions": int(self.strategy.max_positions),
+            "hard_stop_mode": self.strategy.hard_stop_mode,
+            "force_liq_on_cap": bool(self.strategy.force_liq_on_cap),
+            "intraday_hard_stop_guard_pct": self.strategy.intraday_hard_stop_guard_pct,
+            "trailing_stop_mode": self.strategy.trailing_stop_mode,
+            "trailing_intraday_guard_pct": self.strategy.trailing_intraday_guard_pct,
+            "trail_activation_pct": float(self.strategy.trail_activation_pct),
+            "trail_drop_pct": float(self.strategy.trail_drop_pct),
+        }
         
         # Loader for master symbol list
         self.master_list = [] 
@@ -140,12 +220,29 @@ class Backtester:
             return None
         return self.storage.load_data(ticker)
 
+    def _pending_hard_stop_tickers(self) -> set:
+        return {
+            p.ticker
+            for p in self._pending_orders
+            if p.signal_type == SignalType.SELL
+            and p.execution_price is None
+            and "HARD_STOP" in (p.reason or "")
+        }
+
     def _enqueue_next_open(self, orders: List[Order]) -> None:
         """
         Queue next-open decisions. Doc §5: if a fill is deferred (no bar), keep the
         order — do not stack duplicates for the same ticker + signal.
+        Holiday harden: drop next-open BUY while a HARD_STOP SELL is already pending.
         """
+        hard_pending = self._pending_hard_stop_tickers()
         for order in orders:
+            if (
+                order.signal_type == SignalType.BUY
+                and order.execution_price is None
+                and order.ticker in hard_pending
+            ):
+                continue
             self._pending_orders = [
                 p
                 for p in self._pending_orders
@@ -157,6 +254,12 @@ class Backtester:
                 )
             ]
             self._pending_orders.append(order)
+            if (
+                order.signal_type == SignalType.SELL
+                and order.execution_price is None
+                and "HARD_STOP" in (order.reason or "")
+            ):
+                hard_pending.add(order.ticker)
 
     def _try_fill_pending(self, execute_date: pd.Timestamp) -> int:
         """
@@ -206,20 +309,32 @@ class Backtester:
                 break
 
             # 1. Universe Generation
-            universe = self.universe_sim.get_valid_universe(date, self.master_list)
+            if self.fms_provider is not None:
+                universe = self.fms_provider.universe(date)
+            else:
+                universe = self.universe_sim.get_valid_universe(date, self.master_list)
             
             # 2. Data Loading (as-of date — decisions OK on holidays)
             data_map = self._data_map_asof(date, extra=set(universe) | set(self.positions.keys()))
             
             # 3. FMS Calculation
-            fms_df = FMSCalculator.calculate_fms(
-                data_map,
-                fx_usdkrw=fx_usdkrw,
-                fx_jpykrw=fx_jpykrw,
-                fx_hkdkrw=fx_hkdkrw,
-                params=self.fms_params,
-                formula_id=self.fms_formula_id,
-            )
+            if self.fms_provider is not None:
+                fms_df = self.fms_provider.fms_frame(
+                    date,
+                    data_map,
+                    fx_usdkrw=fx_usdkrw,
+                    fx_jpykrw=fx_jpykrw,
+                    fx_hkdkrw=fx_hkdkrw,
+                )
+            else:
+                fms_df = FMSCalculator.calculate_fms(
+                    data_map,
+                    fx_usdkrw=fx_usdkrw,
+                    fx_jpykrw=fx_jpykrw,
+                    fx_hkdkrw=fx_hkdkrw,
+                    params=self.fms_params,
+                    formula_id=self.fms_formula_id,
+                )
             
             # 4. Strategy Signal Generation
             prev_status = {t: p.status for t, p in self.positions.items()}
@@ -284,7 +399,8 @@ class Backtester:
 
             # 6. Record Day-T state BEFORE any T+1 open fills
             self.record_state(date, data_map)
-            self.write_simulation_state(date)
+            if self.write_state_enabled:
+                self.write_simulation_state(date)
             
             if any(self.daily_events.values()):
                 if self.write_snapshots_enabled:
@@ -306,11 +422,25 @@ class Backtester:
             if before is None or before == p.status:
                 continue
             if p.status == PositionStatus.LIQUIDATING:
+                self.status_events.append({
+                    "date": date,
+                    "ticker": t,
+                    "event": "liquidation_start",
+                    "reason": p.liquidation_reason or None,
+                    "shares": p.shares,
+                })
                 logger.info(
                     f"[{date.date()}] Liquidation started for {t}: {p.shares} shares, "
                     f"reason={p.liquidation_reason or 'n/a'}"
                 )
             elif p.status == PositionStatus.ACCUMULATING:
+                self.status_events.append({
+                    "date": date,
+                    "ticker": t,
+                    "event": "rescue",
+                    "reason": None,
+                    "shares": p.shares,
+                })
                 logger.info(
                     f"[{date.date()}] Rescued {t} back to ACCUMULATING (FMS recovered): "
                     f"{p.shares} shares"
@@ -342,6 +472,13 @@ class Backtester:
                 continue
             p = self.positions.get(order.ticker)
             if order.signal_type == SignalType.SELL:
+                # Deferred HARD_STOP / TRAILING stays ACCUMULATING until next-open fill.
+                reason = order.reason or ""
+                if "HARD_STOP" in reason or "TRAILING_STOP" in reason:
+                    if p is None:
+                        continue
+                    kept.append(order)
+                    continue
                 if p is None or p.status != PositionStatus.LIQUIDATING:
                     continue
                 kept.append(order)
@@ -452,6 +589,18 @@ class Backtester:
                         "ticker": order.ticker,
                         "amount": cost_krw
                     })
+                    self.fills.append({
+                        "date": execute_date,
+                        "ticker": order.ticker,
+                        "side": "BUY",
+                        "quantity": int(order.quantity),
+                        "price": float(price),
+                        "fx": float(fx),
+                        "amount_krw": float(cost_krw),
+                        "reason": order.reason or "ACCUM",
+                        "liquidation_reason": None,
+                        "position_closed": False,
+                    })
                     logger.info(
                         f"[{execute_date.date()}] Bought {order.ticker}: "
                         f"{order.quantity} @ {price:.2f} ({cost_krw:,.0f} KRW), "
@@ -469,6 +618,18 @@ class Backtester:
                 
                 qty = min(order.quantity, p.shares)
                 proceeds_krw = qty * price_krw
+                self.fills.append({
+                    "date": execute_date,
+                    "ticker": order.ticker,
+                    "side": "SELL",
+                    "quantity": int(qty),
+                    "price": float(price),
+                    "fx": float(fx),
+                    "amount_krw": float(proceeds_krw),
+                    "reason": order.reason or "",
+                    "liquidation_reason": p.liquidation_reason or None,
+                    "position_closed": bool(qty >= p.shares),
+                })
                 
                 self.cash += proceeds_krw
                 p.shares -= qty

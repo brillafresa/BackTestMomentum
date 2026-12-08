@@ -163,8 +163,9 @@ def test_force_liquidate_reduces_buy_capital_needed():
     # Make closes below midpoint so group1 can liquidate
     weak_a = base.copy()
     weak_b = base.copy()
-    weak_a.loc[day, "Close"] = 50.0
-    weak_b.loc[day, "Close"] = 50.0
+    # Stay above hard-stop (avg×0.88=88) so N2 next-open HS does not preempt force_liq.
+    weak_a.loc[day, "Close"] = 90.0
+    weak_b.loc[day, "Close"] = 90.0
     strong = base.copy()
     strong.loc[day, "Close"] = 200.0
 
@@ -203,7 +204,7 @@ def test_force_liquidate_reduces_buy_capital_needed():
 
 def test_hard_stop_proceeds_count_toward_liquidity():
     """Hard-stop KRW proceeds should reduce need to force-liquidate others."""
-    engine = StrategyEngine(max_positions=100)
+    engine = StrategyEngine(max_positions=100, hard_stop_mode="intraday_low")
     n = 60
     df_stop = _ohlcv([100.0] * n)
     day = df_stop.index[-1]
@@ -243,10 +244,10 @@ def test_hard_stop_proceeds_count_toward_liquidity():
     positions["KEEPME.KS"].ticker = "KEEPME.KS"
     data_map = {"STOPME.KS": df_stop, "KEEPME.KS": df_keep}
     fms = pd.DataFrame({"FMS": [8.0, 8.0]}, index=["STOPME.KS", "KEEPME.KS"])
-    # Scale hard-stop so proceeds cover KEEPME daily TV (FMS≥7.5 → high-tier 300k).
-    # 11000 * 50 open = 550_000 KRW proceeds > 300k need.
-    positions["STOPME.KS"].shares = 11000
-    positions["STOPME.KS"].total_invested = 200.0 * 11000
+    # Scale hard-stop so proceeds cover KEEPME daily TV (FMS≥7.5 → high-tier 900k).
+    # 20000 * 50 open = 1_000_000 KRW proceeds > 900k need.
+    positions["STOPME.KS"].shares = 20000
+    positions["STOPME.KS"].total_invested = 200.0 * 20000
 
     orders = engine.get_orders(
         day, positions, fms, data_map, cash_balance=0.0
@@ -401,7 +402,10 @@ def test_hard_stop_full_exit_deletes_position_no_ghost_accum():
         status=PositionStatus.ACCUMULATING,
         lots=[BuyLot(df.index[0], 100.0, 10)],
     )
-    engine = StrategyEngine(entry_gate=EntryGateConfig(gate_id=GATE_NONE))
+    engine = StrategyEngine(
+        entry_gate=EntryGateConfig(gate_id=GATE_NONE),
+        hard_stop_mode="intraday_low",
+    )
     fms = pd.DataFrame({"FMS": [5.0]}, index=["DEAD.KS"])
     orders = engine.get_orders(
         day, bt.positions, fms, {"DEAD.KS": df}, cash_balance=1e9
