@@ -1,12 +1,17 @@
 
 import time
 import logging
+from typing import Optional, Union
+
 import yfinance as yf
 import pandas as pd
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
+
+DateLike = Union[str, pd.Timestamp]
+
 
 class DataFetcher:
     """
@@ -16,25 +21,51 @@ class DataFetcher:
         self.max_retries = max_retries
         self.initial_delay = initial_delay
 
-    def fetch_history(self, ticker: str, period: str = "max", interval: str = "1d") -> pd.DataFrame:
+    def fetch_history(
+        self,
+        ticker: str,
+        period: str = "max",
+        interval: str = "1d",
+        start: Optional[DateLike] = None,
+        end: Optional[DateLike] = None,
+    ) -> pd.DataFrame:
         """
         Fetches historical data for a single ticker with retry logic.
+
+        When ``start`` and/or ``end`` are set, they are passed to yfinance and
+        ``period`` is ignored (range mode for incremental updates).
         """
         delay = self.initial_delay
+        use_range = start is not None or end is not None
         
         for attempt in range(1, self.max_retries + 1):
             try:
                 # yfinance download
-                # auto_adjust=True to get OHLC adjusted
+                # auto_adjust=False to keep Adj Close separate (parquet format parity)
                 # threads=False to avoid multi-threading issues in this loop if called externally in parallel
-                df = yf.download(
-                    ticker, 
-                    period=period, 
-                    interval=interval, 
-                    auto_adjust=False, 
-                    progress=False, 
-                    threads=False
-                )
+                kwargs = {
+                    "interval": interval,
+                    "auto_adjust": False,
+                    "progress": False,
+                    "threads": False,
+                }
+                if use_range:
+                    if start is not None:
+                        kwargs["start"] = (
+                            pd.Timestamp(start).strftime("%Y-%m-%d")
+                            if not isinstance(start, str)
+                            else start
+                        )
+                    if end is not None:
+                        kwargs["end"] = (
+                            pd.Timestamp(end).strftime("%Y-%m-%d")
+                            if not isinstance(end, str)
+                            else end
+                        )
+                else:
+                    kwargs["period"] = period
+
+                df = yf.download(ticker, **kwargs)
                 
                 if df.empty:
                     # Could be invalid ticker or delisted. 

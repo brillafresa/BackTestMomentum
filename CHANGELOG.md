@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.23.0] - 2026-12-08
+
+Data-layer fix: local parquet is no longer treated as fresh merely because the file exists. Dashboard fixed-date UI can select through today; FMS / N2 strategy defaults unchanged.
+
+### Added
+- `src/data/ensure_history.py`: Case A (missing → full `period` fetch), Case B (stale → `start`/`end` incremental merge + dedupe), Case C (covers `needed_end` / `market_last` → skip). Empty incremental never overwrites local bars.
+- `DataFetcher.fetch_history(..., start=, end=)` range mode (yfinance); `period` path unchanged for FX / cold start.
+- Harness `tests/test_ensure_history.py` (MockFetcher + tmp StorageManager; no network).
+
+### Changed
+- `prepare_data` / fixed-date `main`: ensure REFERENCE through **today** before `get_data_bounds`, then ensure master through `period.end` (or today for dry/full).
+- `MonteCarloRunner` VOO benchmark uses the same ensure path when `fetch_benchmark=True`.
+- Dashboard: removed `--no-fetch` checkbox; caption documents auto incremental. Start/end `max_value` = **today**; end-date default = today; preview uses `ui_bounds.last = max(cache_last, today)` so selection past stale cache is allowed (CLI still ensures before resolve).
+
+### Unchanged
+- N2 production strategy defaults (v1.22.0); `fms_features` / `fms_indicators`; Momentum sync contract.
+
 ## [v1.22.0] - 2026-12-08
 
 Promote Step 4.5 **N2** engine rules to production defaults. FMS stays `alive_pullback_v5` (`fms_features` / `fms_indicators` untouched). Opt-in kwargs remain for lab/legacy. v1.20.0 golden history is preserved by passing explicit legacy kwargs in harnesses.

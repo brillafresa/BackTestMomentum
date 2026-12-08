@@ -5,8 +5,15 @@ import os
 import sys
 from typing import Any, Dict, List, Optional
 
+import pandas as pd
+
 from src.data.loader import SymbolLoader
 from src.data.storage import StorageManager
+from src.data.ensure_history import (
+    ensure_universe,
+    market_last_from_storage,
+    needed_end_ts,
+)
 from src.engine.monte_carlo import MonteCarloRunner
 from src.engine.run_process import PID_FILE, clear_pid, write_pid
 from src.logic.run_period import (
@@ -26,11 +33,20 @@ logger = logging.getLogger(__name__)
 SEED_SYMBOLS = ["VOO", "QQQ", "IAU", "102110.KS"]
 
 
-def prepare_data(master_list, storage, sample_size=None, fetch: bool = True):
+def prepare_data(
+    master_list,
+    storage,
+    sample_size=None,
+    fetch: bool = True,
+    needed_end: Optional[pd.Timestamp] = None,
+    fetcher=None,
+):
     """
-    Pre-fetch data for the master list into storage if not exists.
-    sample_size: If set, slice the master list.
+    Ensure OHLCV parquet for the master list (incremental when ``fetch``).
+
+    sample_size: If set, slice the master list (dry-run mix).
     fetch: False = local cache only (missing symbols are skipped and counted).
+    needed_end: target coverage end (default: today). Case A/B/C via ensure_history.
     """
     seed_symbols = SEED_SYMBOLS
     
@@ -49,7 +65,7 @@ def prepare_data(master_list, storage, sample_size=None, fetch: bool = True):
         subset = list(set(subset + seed_symbols))
         logger.info(f"Preparing data for {len(subset)} symbols (DRY RUN SUBSET + SEED)...")
     else:
-        subset = list(set(master_list + seed_symbols))
+        subset = list(set(list(master_list) + seed_symbols))
         logger.info(f"Preparing data for {len(subset)} symbols (FULL LIST + SEED)...")
 
     if not fetch:
@@ -63,22 +79,17 @@ def prepare_data(master_list, storage, sample_size=None, fetch: bool = True):
 
     from src.data.fetcher import DataFetcher
 
-    fetcher = DataFetcher()
-    count = 0
-    for ticker in subset:
-        if not storage.exists(ticker):
-            count += 1
-            if count % 10 == 0:
-                logger.info(f"Fetching progress: {count}/{len(subset)}")
-            
-            logger.info(f"Fetching {ticker}...")
-            df = fetcher.fetch_history(ticker, period="10y") 
-            if not df.empty:
-                storage.save_data(ticker, df)
-            else:
-                logger.warning(f"Failed to fetch {ticker}")
-
-    return subset
+    fetcher = fetcher if fetcher is not None else DataFetcher()
+    target = needed_end_ts(needed_end)
+    market_last = market_last_from_storage(storage, REFERENCE_TICKERS)
+    ensure_universe(
+        storage,
+        fetcher,
+        subset,
+        target,
+        market_last=market_last,
+    )
+    return [t for t in subset if storage.exists(t)]
 
 
 def _valid_date(value: str) -> str:
@@ -150,12 +161,19 @@ def main(argv: Optional[List[str]] = None, *, storage: Optional[StorageManager] 
     logger.info("BackTestMomentum %s", APP_VERSION)
     os.makedirs("logs", exist_ok=True)
     storage = storage if storage is not None else StorageManager("data")
+    today = needed_end_ts(None)
 
     period = None
     if args.mode == "fixed":
         logger.info("Starting Event-Driven Backtesting System (FIXED DATE)...")
+        # Ensure REFERENCE first so get_data_bounds reflects extended history.
         if not args.no_fetch:
-            prepare_data(list(REFERENCE_TICKERS), storage, fetch=True)
+            prepare_data(
+                list(REFERENCE_TICKERS),
+                storage,
+                fetch=True,
+                needed_end=today,
+            )
         try:
             period = resolve_fixed_period(
                 args.start_date,
@@ -179,7 +197,14 @@ def main(argv: Optional[List[str]] = None, *, storage: Optional[StorageManager] 
         master_list = loader.get_master_list()
         logger.info(f"Loaded {len(master_list)} symbols in Master List.")
 
-        valid_subset = prepare_data(master_list, storage, sample_size=args.sample, fetch=not args.no_fetch)
+        master_needed_end = period.end if period is not None else today
+        valid_subset = prepare_data(
+            master_list,
+            storage,
+            sample_size=args.sample,
+            fetch=not args.no_fetch,
+            needed_end=master_needed_end,
+        )
 
         runner = MonteCarloRunner(storage, valid_subset, fetch_benchmark=not args.no_fetch)
         if period is not None:

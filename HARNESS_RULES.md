@@ -11,7 +11,7 @@ All business logic must be verifiable **without** live market data or external A
 |-------|----------|------------------------|
 | Logic | `src/logic/strategy.py`, `src/logic/analysis.py`, `src/logic/tradeable.py`, `src/logic/universe.py`, `src/logic/entry_gate.py` | Pure inputs: Mock OHLCV / FMS(+Tradeable) frames / positions. No `DataFetcher`. |
 | Engine | `src/engine/backtester.py`, `src/engine/monte_carlo.py` | Inject Mock `StorageManager` (or in-memory store) + Mock FX. No yfinance. |
-| Data I/O | `src/data/fetcher.py`, live `load_fx_for_fms()`, remote universe builds | **Out of harness scope.** Integration only after logic/engine pass harness. |
+| Data I/O | Live `DataFetcher` / yfinance, `load_fx_for_fms()`, remote universe builds | **Live I/O out of harness scope.** Incremental merge logic in `src/data/ensure_history.py` **is** harnessable with a Mock fetcher (`tests/test_ensure_history.py`). |
 
 **Hard rule:** A change to strategy (incl. **absolute FMS budget cuts** 7.5→900k / 4.5→600k / 1.5 exit (N2 / v1.22.0), **FMS&lt;1.5 trend exit**, **Rescue P2-only FMS≥1.5 stop-sells**, **leveraged/inverse universe policy (Momentum mirror)**, **Tradeable gates**, **hard/trailing stops**, **slot/liquidity force-liquidate**, **liq pace 200k / 1/20**, **value-based fills**), FMS (incl. **pure score + Tradeable/Filter_Status**, **panel harmonize / coverage policy**), the Momentum sync checker (`scripts/check_momentum_sync.py`), universe filtering, entry gate (`gate_none` production), sim calendar bounds (`MIN_BACKTEST_START`), or the day-by-day backtester loop is incomplete until a harness run proves the behavior with isolated Mock data.
 
@@ -112,6 +112,9 @@ python -m pytest tests/test_dashboard_app_smoke.py -q
 
 # Targeted: harness never writes production logs/ (conftest cwd isolation + Backtester log_dir)
 python -m pytest tests/test_harness_log_isolation.py -q
+
+# Targeted: incremental parquet ensure (v1.23.0) — Case A/B/C + dashboard date max=today
+python -m pytest tests/test_ensure_history.py tests/test_dashboard_run_controls.py -q
 ```
 
 

@@ -134,9 +134,36 @@ def test_fixed_mode_previews_applied_period(app):
     assert app.button(key="run_start").disabled is False
 
 
-def test_local_cache_reuse_is_off_by_default(app):
+def test_fixed_mode_has_no_cache_checkbox_and_command_fetches(app):
+    """Dashboard always incremental-fetches; --no-fetch UI removed."""
     app.radio(key="run_mode").set_value(MODE_FIXED_LABEL).run()
-    assert app.checkbox(key="run_no_fetch").value is False
+    assert not app.exception
+    keys = [c.key for c in app.checkbox]
+    assert "run_no_fetch" not in keys
+    cmd = build_run_command(
+        "py", "fixed", start_date="2021-03-04", days=252
+    )
+    assert "--no-fetch" not in cmd
+
+
+def test_fixed_date_widgets_max_is_today(app):
+    """Start/end pickers allow through today, not stale cache last (fixture ends 2022)."""
+    today = dt.date.today()
+    app.radio(key="run_mode").set_value(MODE_FIXED_LABEL).run()
+    assert not app.exception
+    start_w = app.date_input(key="run_start_date")
+    assert start_w.max == today
+    # Switch to end-date basis — default end is today, max is today.
+    from src.dashboard.run_controls import END_BASIS_DATE_LABEL
+
+    app.radio(key="run_end_basis").set_value(END_BASIS_DATE_LABEL).run()
+    assert not app.exception
+    end_w = app.date_input(key="run_end_date")
+    assert end_w.max == today
+    assert end_w.value == today
+    # Selecting today (beyond fixture cache 2022-12-30) must not block start.
+    assert app.button(key="run_start").disabled is False
+    assert app.success, "expected period preview for end=today"
 
 
 def test_out_of_range_shows_error_and_disables_start(app):

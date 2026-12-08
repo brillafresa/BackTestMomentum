@@ -2,19 +2,21 @@
 
 Use the repository issue tracker for concrete tasks. This file is only a signpost so newcomers know where work is tracked.
 
-- No in-repo checklist is maintained here; see **CHANGELOG.md** for shipped work (latest: **v1.22.0** — N2 production defaults: ACCUM 900k/600k, max_positions=25, hard_stop `daily_close_next_open`; FMS `alive_pullback_v5` unchanged).
-- v1.22.0 harness quick-check: `pytest tests/test_n2_production_defaults.py tests/test_accum_budget_tiers.py tests/test_step4_engine_optins.py tests/test_step45_next_open.py tests/test_step5_trailing_guard.py tests/test_dashboard_app_smoke.py -q`; sync: `python scripts/check_momentum_sync.py --strict-fms`
+- No in-repo checklist is maintained here; see **CHANGELOG.md** for shipped work (latest: **v1.23.0** — incremental parquet ensure + dashboard date pickers through today; N2 strategy still v1.22.0 defaults).
+- v1.23.0 harness quick-check: `pytest tests/test_ensure_history.py tests/test_dashboard_run_controls.py -q`; sync: `python scripts/check_momentum_sync.py --strict-fms`
+- v1.22.0 harness quick-check: `pytest tests/test_n2_production_defaults.py tests/test_accum_budget_tiers.py tests/test_step4_engine_optins.py tests/test_step45_next_open.py tests/test_step5_trailing_guard.py tests/test_dashboard_app_smoke.py -q`
 - v1.21.0 harness quick-check: `pytest tests/test_step25_formula_option.py tests/test_calculate_fms_multi.py tests/test_fms_cache_replay.py tests/test_backtester_ledger.py tests/test_main_fms_formula_arg.py -q`
 - v1.20.0 golden (legacy kwargs): `tests/harness/legacy_v120.py` + `tests/fixtures/golden/`
 - Live vs lab axes: **docs/PRODUCTION_BASELINE.md**.
 - Verification policy: **HARNESS_RULES.md** (SSOT); AI project rules: **`.cursorrules`**; harness map: **DEVELOPMENT.md**; FMS lab map: **research/fms_lab/README.md**.
 - There is **no** `run_scan_batch.py` in this repo — production entrypoints are `src/main.py` / `run_simulation.bat` / `run_dashboard.bat`.
 
-## Recent quant harness
+## Recent quant / data harness
 
 | Version | Logic | Harness | How verified |
 |---------|-------|---------|--------------|
-| v1.22.0 | **N2 → production**: ACCUM 900k/600k, max_positions=25, `daily_close_next_open` HS; trail ±7% intraday_low; FMS unchanged; Step 5 guards stay opt-in | `test_n2_production_defaults`, `test_accum_budget_tiers`, `test_strategy_doc_parity`, `test_dashboard_app_smoke`; v1.20 golden via `legacy_v120` | Defaults assert N2; golden with explicit kwargs; full `pytest tests/` + `--strict-fms` IN SYNC |
+| v1.23.0 | **Incremental OHLCV**: Case A/B/C ensure; dashboard max=today; no cache checkbox; `--no-fetch` CLI-only | `test_ensure_history`, `test_dashboard_run_controls` | MockFetcher A/B/C + AppTest max=today; full `pytest` + `--strict-fms` |
+| v1.22.0 | **N2 → production**: ACCUM 900k/600k, max_positions=25, `daily_close_next_open` HS; trail ±7% intraday_low; FMS unchanged; Step 5 guards stay opt-in | `test_n2_production_defaults`, `test_accum_budget_tiers`, `test_strategy_doc_parity`, `test_dashboard_app_smoke`; v1.20 golden via `legacy_v120` | Defaults assert N2; golden with explicit kwargs; full `pytest` + `--strict-fms` |
 | v1.21.0 | Step 3B–5 opt-in plumbing + research runners (formulas_step25, fms_cache, engine knobs, next-open HS, trail/guard) | `test_step25_*`, `test_fms_cache_replay`, `test_step4_*`, `test_step45_*`, `test_step5_*`, `research/fms_lab/tests` | Golden FMS/history bit-identical under defaults then under legacy kwargs after N2 flip; lab matrices on prod cache |
 | v1.20.0 | Stable baseline (forward from v1.19.0): ACCUM ≥7.5 → 300k, ≥4.5 → 200k; exit/Rescue 1.5; liq 200k / 1/20 | `test_accum_budget_tiers`, `test_trend_exit_cut`, `test_strategy_doc_parity`, `test_momentum_sync_logic` | Sync sections IN SYNC vs Momentum |
 | v1.18.0 | Fixed-date run, manifest/registry, dashboard PID | `test_run_period`, `test_dashboard_*`, `test_harness_log_isolation` | Mock E2E; no repo `logs/` writes from pytest |

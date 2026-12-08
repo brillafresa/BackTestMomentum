@@ -50,7 +50,7 @@ def test_backtester_fms_meta_mirrors_n2(tmp_path):
     assert bt._fms_meta["trailing_stop_mode"] == "intraday_low"
     assert bt._fms_meta["force_liq_on_cap"] is True
     assert bt._fms_meta["intraday_hard_stop_guard_pct"] is None
-    assert APP_VERSION == "v1.22.0"
+    assert APP_VERSION == "v1.23.0"
 
 
 def test_dashboard_run_command_has_no_strategy_overrides():

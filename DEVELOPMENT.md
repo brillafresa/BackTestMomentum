@@ -42,8 +42,11 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 | End-of-run chart snapshots | growth + portfolio HTML/PNG under `logs/chart_snapshots/` | `pytest tests/test_chart_export.py -q` |
 | E2E smoke (mock) | Mini backtest without API | `scripts/setup_mock_universe.py` then `scripts/run_harness_smoke.py` |
 | Fixed-date run | Weekend snap, data/warm-up bounds, CLI exit 2, `run_mode` metadata, manifest + registry, dashboard preview/disabled start, PID helpers | `pytest tests/test_run_period.py tests/test_run_cli_args.py tests/test_run_manifest.py tests/test_dashboard_run_controls.py tests/test_fixed_date_smoke.py -q` |
+| Incremental parquet ensure | Case A/B/C merge; empty incremental keeps local; dashboard max=today / no cache checkbox | `pytest tests/test_ensure_history.py tests/test_dashboard_run_controls.py -q` |
 | Dashboard app smoke | Whole `app.py` renders from mock state (imports, run controls, run-mode caption); no network | `pytest tests/test_dashboard_app_smoke.py -q` |
 | Harness output isolation | Tests never write repo `logs/` (conftest `tmp_path` cwd; `Backtester(log_dir=...)`) | `pytest tests/test_harness_log_isolation.py -q` |
+
+**2026-12-08 (v1.23.0):** Fix stale-cache skip bug (`exists()` ≠ fresh). `ensure_history` Case A/B/C; `DataFetcher` `start`/`end`; dashboard date pickers through today; `--no-fetch` CLI-only. FMS/N2 strategy untouched. How verified: `test_ensure_history` + `test_dashboard_run_controls` then full pytest + `--strict-fms`.
 
 **2026-12-08 (v1.22.0):** Promote N2 to production defaults (900k/600k, max_positions=25, `daily_close_next_open` hard stop). FMS unchanged. v1.20.0 golden preserved via `tests/harness/legacy_v120.py`. How verified: harness-first then full pytest + `--strict-fms`. Docs: `STRATEGY_DESCRIPTION.md` rewrite.
 

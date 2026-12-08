@@ -1,6 +1,6 @@
 # Event-Driven Momentum Backtesting System
 
-![Version](https://img.shields.io/badge/version-v1.22.0-blue)
+![Version](https://img.shields.io/badge/version-v1.23.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-green)
 
 A sophisticated backtesting system simulating a "Daily Installment Buying & Selling" strategy using Monte Carlo methods.
@@ -87,7 +87,7 @@ This system backtests a momentum “daily installment” style strategy. **Highl
     *   `--days N` = N business days after the start (default 252, same as random runs). `--end-date` and `--days` are mutually exclusive.
     *   Calendar is weekday-only: a weekend start moves to the next Monday, a weekend end to the previous Friday. Weekday holidays are not moved.
     *   The period must lie within the local data of VOO and 102110.KS and start on or after `MIN_BACKTEST_START` (~2017-08-24). Invalid periods exit with code 2 and a Korean message before any heavy data collection.
-    *   `--no-fetch` reuses only the local Parquet cache left by earlier runs, without downloading (reproducible; missing symbols are skipped). Without it, missing data is fetched first. The dashboard checkbox defaults to off (fetch).
+    *   Default (dashboard / CLI without `--no-fetch`): **incremental ensure** — reuse local `data/*.parquet`, full-download if missing, append only the missing tail through the run end date (`src/data/ensure_history.py`). `--no-fetch` is offline/debug only (cached symbols only; missing skipped). The dashboard has no cache checkbox; fixed-date pickers allow through **today** (stale cache is filled on run).
     *   Report: `logs/simulation_report_fixed.csv`. Every run (random or fixed) also writes `logs/snapshots/<sim>/run_<N>/run_manifest.json` and appends a row to `logs/run_registry.csv`.
 
 **4. Real-time Dashboard**

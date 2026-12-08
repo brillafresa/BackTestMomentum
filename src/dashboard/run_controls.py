@@ -111,8 +111,21 @@ def render_run_controls(
         else:
             warmup_ready = pd.bdate_range(bounds.first, periods=DEFAULT_WARMUP_SESSIONS + 1)[-1]
             lo = max(MIN_BACKTEST_START, warmup_ready).date()
-            hi = bounds.last.date()
-            st.caption(f"선택 가능 범위: {lo} ~ {hi} (기준 {', '.join(bounds.tickers)})")
+            # Widgets allow through today; incremental fetch fills cache beyond bounds.last.
+            today = dt.date.today()
+            hi = today
+            cache_last = bounds.last.date()
+            # Preview/validate as if data reaches today (main ensures refs before resolve).
+            ui_bounds = DataBounds(
+                first=bounds.first,
+                last=max(bounds.last, pd.Timestamp(today)),
+                tickers=bounds.tickers,
+            )
+            st.caption(
+                f"선택 가능 범위: {lo} ~ {hi} "
+                f"(캐시 기준일 {cache_last}, {', '.join(bounds.tickers)}; "
+                f"부족한 구간은 실행 시 자동 증분)"
+            )
             start = st.date_input(
                 "시작일",
                 value=_clamp(DEFAULT_FIXED_START, lo, hi),
@@ -126,12 +139,8 @@ def render_run_controls(
                 horizontal=True,
                 key="run_end_basis",
             )
-            no_fetch = st.checkbox(
-                "이전 실행에서 남은 로컬 캐시 재사용 (--no-fetch)",
-                value=False,
-                key="run_no_fetch",
-                help="체크하면 새로 다운로드하지 않고 data/에 이미 있는 캐시만 사용합니다. "
-                "체크하지 않으면(기본) 실행 전에 부족한 데이터를 받아옵니다.",
+            st.caption(
+                "로컬 data/ 캐시는 재사용하고, 종료일까지 비어 있는 구간만 자동 증분 다운로드합니다."
             )
             if basis_label == END_BASIS_DAYS_LABEL:
                 days = int(
@@ -143,19 +152,25 @@ def render_run_controls(
                         key="run_days",
                     )
                 )
-                ev = evaluate_run_inputs("fixed", start=start, end_basis="days", days=days, bounds=bounds)
+                ev = evaluate_run_inputs(
+                    "fixed", start=start, end_basis="days", days=days, bounds=ui_bounds
+                )
                 cmd_kwargs = {"days": days}
             else:
+                # Default end: today (resolve snaps weekends back to prior Friday).
                 end = st.date_input(
                     "종료일",
-                    value=_clamp(start + dt.timedelta(days=365), lo, hi),
+                    value=_clamp(today, lo, hi),
                     min_value=lo,
                     max_value=hi,
                     key="run_end_date",
                 )
-                ev = evaluate_run_inputs("fixed", start=start, end_basis="end_date", end=end, bounds=bounds)
+                ev = evaluate_run_inputs(
+                    "fixed", start=start, end_basis="end_date", end=end, bounds=ui_bounds
+                )
                 cmd_kwargs = {"end_date": f"{end:%Y-%m-%d}"}
-            cmd_kwargs.update(start_date=f"{start:%Y-%m-%d}", no_fetch=no_fetch)
+            # Dashboard always uses incremental fetch (never --no-fetch).
+            cmd_kwargs.update(start_date=f"{start:%Y-%m-%d}")
 
         if ev.ok and ev.period is not None:
             st.success(ev.period.summary_ko())

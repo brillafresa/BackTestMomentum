@@ -45,14 +45,21 @@ class MonteCarloRunner:
         self.results = []
         self.export_charts = export_charts
 
-        # Benchmark (VOO): injected > fetched (production) > local cache (--no-fetch)
+        # Benchmark (VOO): injected > ensure incremental (production) > local (--no-fetch)
         if benchmark_data is not None:
             self.voo_data = benchmark_data
         elif fetch_benchmark:
             from src.data.fetcher import DataFetcher
+            from src.data.ensure_history import ensure_ticker_history, needed_end_ts
 
-            logger.info("Fetching Benchmark Data (VOO)...")
-            self.voo_data = DataFetcher().fetch_history("VOO", period="10y")
+            logger.info("Ensuring Benchmark Data (VOO)...")
+            ensure_ticker_history(
+                storage,
+                DataFetcher(),
+                "VOO",
+                needed_end_ts(None),
+            )
+            self.voo_data = storage.load_data("VOO")
         else:
             self.voo_data = storage.load_data("VOO")
         if self.voo_data is None:
