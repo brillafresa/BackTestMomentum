@@ -56,7 +56,8 @@ class Backtester:
                  trailing_stop_mode: Optional[str] = None,
                  trailing_intraday_guard_pct: Optional[float] = None,
                  trail_activation_pct: Optional[float] = None,
-                 trail_drop_pct: Optional[float] = None):
+                 trail_drop_pct: Optional[float] = None,
+                 initial_snapshot_path: Optional[str] = None):
         
         start_ts = pd.Timestamp(start_date)
         end_ts = pd.Timestamp(end_date)
@@ -112,15 +113,22 @@ class Backtester:
         self.trailing_intraday_guard_pct = trailing_intraday_guard_pct
         self.trail_activation_pct = trail_activation_pct
         self.trail_drop_pct = trail_drop_pct
+        # One-shot portfolio inject (None → production INITIAL_SEED path).
+        self.initial_snapshot_path = (
+            str(initial_snapshot_path).strip() if initial_snapshot_path else None
+        ) or None
 
         self._fx_usdkrw = fx_usdkrw
         self._fx_jpykrw = fx_jpykrw
         self._fx_hkdkrw = fx_hkdkrw
-        self.seed_symbols = (
-            seed_symbols
-            if seed_symbols is not None
-            else ["VOO", "QQQ", "IAU", "102110.KS"]
-        )
+        if self.initial_snapshot_path:
+            self.seed_symbols = [] if seed_symbols is None else list(seed_symbols)
+        else:
+            self.seed_symbols = (
+                seed_symbols
+                if seed_symbols is not None
+                else ["VOO", "QQQ", "IAU", "102110.KS"]
+            )
         self.seed_value = seed_value
         
         self.positions: Dict[str, Position] = {}
@@ -198,6 +206,45 @@ class Backtester:
             "hard_stops": [],       # List of ticker
             "trailing_stops": []    # List of {ticker, return_pct}
         }
+
+        self._snapshot_meta: Dict = {}
+        if self.initial_snapshot_path:
+            self._apply_initial_snapshot()
+
+    def _apply_initial_snapshot(self) -> None:
+        """Load cash + ACCUM positions from ``initial_snapshot_path`` (one-shot)."""
+        from src.logic.initial_snapshot import (
+            build_positions_from_snapshot,
+            load_snapshot_file,
+        )
+
+        snap = load_snapshot_file(self.initial_snapshot_path)
+        self.initial_capital = float(snap.initial_capital)
+        self.capital = float(snap.initial_capital)
+        self.cash = float(snap.initial_cash_krw)
+        self.seed_symbols = []
+        positions, missing = build_positions_from_snapshot(
+            snap, storage=self.storage, strategy=self.strategy
+        )
+        self.positions = positions
+        self._snapshot_meta = {
+            "initial_snapshot_path": snap.path,
+            "initial_snapshot_asof": snap.asof.strftime("%Y-%m-%d"),
+            "initial_snapshot_holdings": len(positions),
+            "initial_snapshot_missing_tickers": list(missing),
+            "initial_cash_krw": float(snap.initial_cash_krw),
+        }
+        self.run_meta = {**self.run_meta, **self._snapshot_meta}
+        self._fms_meta = {**self._fms_meta, **self._snapshot_meta}
+        logger.info(
+            "Loaded initial snapshot %s asof=%s cash=%.0f capital=%.0f positions=%s missing=%s",
+            snap.path,
+            snap.asof.date(),
+            self.cash,
+            self.initial_capital,
+            len(positions),
+            missing or [],
+        )
 
     def set_master_list(self, symbols: List[str]):
         self.master_list = symbols

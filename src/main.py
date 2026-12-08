@@ -25,6 +25,12 @@ from src.logic.run_period import (
 )
 from src.logic.fms_features import PRODUCTION_FORMULA_ID
 from src.logic.fms_lab.formulas_step25 import STEP25_FORMULA_IDS
+from src.logic.initial_snapshot import (
+    load_snapshot_file,
+    report_missing_tickers,
+    resolve_snapshot_path,
+    snapshot_kwargs_from_env_or_default,
+)
 from src.metadata import APP_VERSION
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
@@ -40,6 +46,9 @@ def prepare_data(
     fetch: bool = True,
     needed_end: Optional[pd.Timestamp] = None,
     fetcher=None,
+    extra_tickers: Optional[List[str]] = None,
+    *,
+    cap_with_market_last: bool = True,
 ):
     """
     Ensure OHLCV parquet for the master list (incremental when ``fetch``).
@@ -47,8 +56,14 @@ def prepare_data(
     sample_size: If set, slice the master list (dry-run mix).
     fetch: False = local cache only (missing symbols are skipped and counted).
     needed_end: target coverage end (default: today). Case A/B/C via ensure_history.
+    extra_tickers: optional holdings (e.g. initial snapshot) unioned into the subset.
+    cap_with_market_last: If True, skip incremental past REFERENCE calendar last
+        (delisted / no session). Must be False when ensuring the REFERENCE
+        tickers themselves — otherwise a stale VOO/KS last date caps the target
+        and never extends ``get_data_bounds``.
     """
     seed_symbols = SEED_SYMBOLS
+    extras = [t for t in (extra_tickers or []) if t]
     
     if sample_size:
         # Mix 30 US, 15 Korean, 10 Hong Kong symbols for cross-market testing
@@ -62,14 +77,20 @@ def prepare_data(
         subset = us_subset + kr_subset + hk_subset
         if not subset:
             subset = master_list[:sample_size]
-        subset = list(set(subset + seed_symbols))
+        subset = list(set(subset + seed_symbols + extras))
         logger.info(f"Preparing data for {len(subset)} symbols (DRY RUN SUBSET + SEED)...")
     else:
-        subset = list(set(list(master_list) + seed_symbols))
+        subset = list(set(list(master_list) + seed_symbols + extras))
         logger.info(f"Preparing data for {len(subset)} symbols (FULL LIST + SEED)...")
 
     if not fetch:
         cached = [t for t in subset if storage.exists(t)]
+        missing_extra = [t for t in extras if not storage.exists(t)]
+        if missing_extra:
+            logger.warning(
+                "Snapshot tickers missing from local cache (--no-fetch): %s",
+                ", ".join(missing_extra),
+            )
         logger.info(
             "--no-fetch: using local cache only (%s cached, %s missing skipped)",
             len(cached),
@@ -81,7 +102,11 @@ def prepare_data(
 
     fetcher = fetcher if fetcher is not None else DataFetcher()
     target = needed_end_ts(needed_end)
-    market_last = market_last_from_storage(storage, REFERENCE_TICKERS)
+    market_last = (
+        market_last_from_storage(storage, REFERENCE_TICKERS)
+        if cap_with_market_last
+        else None
+    )
     ensure_universe(
         storage,
         fetcher,
@@ -89,8 +114,14 @@ def prepare_data(
         target,
         market_last=market_last,
     )
+    if extras:
+        still = report_missing_tickers(extras, storage=storage)
+        if still:
+            logger.warning(
+                "Snapshot tickers still missing after ensure: %s",
+                ", ".join(still),
+            )
     return [t for t in subset if storage.exists(t)]
-
 
 def _valid_date(value: str) -> str:
     import datetime
@@ -150,10 +181,18 @@ def parse_run_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 
 
 def backtester_kwargs_for(args: argparse.Namespace) -> Optional[Dict[str, Any]]:
-    """Backtester overrides from CLI args (``None`` keeps the default production path)."""
-    if getattr(args, "fms_formula", PRODUCTION_FORMULA_ID) == PRODUCTION_FORMULA_ID:
-        return None
-    return {"fms_formula_id": args.fms_formula}
+    """CLI + optional initial-snapshot overrides (``None`` = pure production defaults)."""
+    kwargs: Dict[str, Any] = {}
+    if getattr(args, "fms_formula", PRODUCTION_FORMULA_ID) != PRODUCTION_FORMULA_ID:
+        kwargs["fms_formula_id"] = args.fms_formula
+    snap_kwargs = snapshot_kwargs_from_env_or_default()
+    if snap_kwargs:
+        kwargs.update(snap_kwargs)
+        logger.info(
+            "Initial snapshot active: %s (seed skipped; capital from JSON)",
+            snap_kwargs.get("initial_snapshot_path"),
+        )
+    return kwargs or None
 
 
 def main(argv: Optional[List[str]] = None, *, storage: Optional[StorageManager] = None) -> int:
@@ -163,16 +202,37 @@ def main(argv: Optional[List[str]] = None, *, storage: Optional[StorageManager] 
     storage = storage if storage is not None else StorageManager("data")
     today = needed_end_ts(None)
 
+    snapshot_tickers: List[str] = []
+    snap_path = resolve_snapshot_path()
+    if snap_path:
+        try:
+            snap = load_snapshot_file(snap_path)
+            snapshot_tickers = snap.resolved_tickers()
+            missing = report_missing_tickers(snapshot_tickers, storage=storage)
+            if missing:
+                logger.warning(
+                    "Snapshot tickers not in local cache before prepare_data: %s",
+                    ", ".join(missing),
+                )
+        except ValueError as e:
+            print(f"[스냅샷 오류] {e}")
+            logger.error("Initial snapshot rejected: %s", e)
+            return 2
+
     period = None
     if args.mode == "fixed":
         logger.info("Starting Event-Driven Backtesting System (FIXED DATE)...")
         # Ensure REFERENCE first so get_data_bounds reflects extended history.
         if not args.no_fetch:
+            # Do not cap to market_last here — refs define bounds; stale cache
+            # must be allowed to extend through today before resolve_fixed_period.
             prepare_data(
                 list(REFERENCE_TICKERS),
                 storage,
                 fetch=True,
                 needed_end=today,
+                extra_tickers=snapshot_tickers,
+                cap_with_market_last=False,
             )
         try:
             period = resolve_fixed_period(
@@ -204,13 +264,17 @@ def main(argv: Optional[List[str]] = None, *, storage: Optional[StorageManager] 
             sample_size=args.sample,
             fetch=not args.no_fetch,
             needed_end=master_needed_end,
+            extra_tickers=snapshot_tickers,
         )
+        if snapshot_tickers:
+            valid_subset = sorted(set(valid_subset) | set(snapshot_tickers))
 
+        bt_kwargs = backtester_kwargs_for(args)
         runner = MonteCarloRunner(storage, valid_subset, fetch_benchmark=not args.no_fetch)
         if period is not None:
             logger.info("Running fixed-date simulation (%s decision days)...", period.decision_days)
             runner.run_fixed(
-                period, output_file=args.out_file, backtester_kwargs=backtester_kwargs_for(args)
+                period, output_file=args.out_file, backtester_kwargs=bt_kwargs
             )
         else:
             logger.info(f"Running Monte Carlo Simulation ({args.n_sim} runs, {args.days} days)...")
@@ -218,7 +282,7 @@ def main(argv: Optional[List[str]] = None, *, storage: Optional[StorageManager] 
                 n_simulations=args.n_sim,
                 days_per_sim=args.days,
                 output_file=args.out_file,
-                backtester_kwargs=backtester_kwargs_for(args),
+                backtester_kwargs=bt_kwargs,
             )
 
         report = runner.get_report()

@@ -155,6 +155,40 @@ def test_market_last_caps_stale_delisted(tmp_path):
     assert fetcher.calls == []
 
 
+def test_reference_ensure_without_market_last_extends_stale_cache(tmp_path):
+    """
+    Regression: capping to market_last==local_last must not block REFERENCE refresh.
+    (That bug left bounds.last stuck e.g. 2026-08-25 while UI end was today.)
+    """
+    storage = StorageManager(data_dir=str(tmp_path / "data"))
+    local = _ohlcv("2026-08-01", 20)  # ends ~ late Aug
+    storage.save_data("VOO", local)
+    local_last = last_bar_date(local)
+    new = _ohlcv(
+        (local_last + pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
+        10,
+        close0=300.0,
+    )
+    fetcher = MockFetcher(incremental=new)
+    # With market_last=local_last → skip (old buggy REFERENCE path)
+    assert (
+        ensure_ticker_history(
+            storage,
+            fetcher,
+            "VOO",
+            pd.Timestamp("2026-12-07"),
+            market_last=local_last,
+        )
+        == "skip"
+    )
+    # Without market_last → must incremental toward needed_end
+    status = ensure_ticker_history(
+        storage, fetcher, "VOO", pd.Timestamp("2026-12-07"), market_last=None
+    )
+    assert status == "incremental"
+    assert last_bar_date(storage.load_data("VOO")) == last_bar_date(new)
+
+
 def test_merge_ohlcv_dedupes_and_sorts():
     a = _ohlcv("2024-01-02", 3)
     b = _ohlcv("2024-01-03", 3, close0=50.0)
