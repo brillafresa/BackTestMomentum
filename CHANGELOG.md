@@ -4,6 +4,33 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.25.0] - 2026-12-09
+
+Consolidate **`Prod_v124`** (OUT unified / no 1.5 Rescue + `force_liq_on_cap=True` + current US 1st-stage prefilter) as the official production strategy after Clean Stage 3 Core-4 verification, refactor the position state model to the explicit 2-axis `SlotStatus` × `ActionStatus` design (zero behavior change), permanently harden incremental Parquet merges against split seams, and overhaul `STRATEGY_DESCRIPTION.md`.
+
+### Added
+- **2-Axis State Model (`src/logic/strategy.py`, `src/engine/backtester.py`, `src/logic/initial_snapshot.py`)**:
+  - Added explicit `SlotStatus` (`IN`, `OUT`) and `ActionStatus` (`BUY`, `HOLD`, `SELL_TREND`, `SELL_FORCE`, `WATCH`) enums, `position_state(pos)` helper, and first-class `Position` properties/helpers (`slot`, `action`, `is_in`, `is_out`, `is_selling`, `set_in_action`, `enter_in`, `enter_out`).
+  - `Backtester.record_state` (`holdings`) and `status_events` now record `slot` and `action` alongside the backward-compatible `status` field.
+  - Added `tests/test_two_axis_state_model.py` verifying all 5 state combinations, transitions, ledger fields, and bit-exact `Prod_v124` parity before/after refactoring.
+- **Data Seam Repair Utility (`scripts/repair_split_seams.py`)**:
+  - Parallel (`workers=4`) scanner and atomic full-history re-fetcher for split-seam jumps and stale Parquets; eliminated 98.7% of `2026-03-30` (467 → 6) and 93.0% of `2025-12-15` (57 → 4) seam jumps across `data/`.
+- **Stage 3 Prefilter Archive (`research/fms_lab/*_stage3_prefilter*.py`, `tests/test_stage3_prefilter_plumbing.py`)**:
+  - Archived US 1st-stage prefilter & Clean Core-4 verification runners/reports (`Prod_v124` confirmed over `Legacy_v123` on Full/YTD2026 and retained with current US prefilter).
+
+### Fixed
+- **Incremental History Seam Protection (`src/data/ensure_history.py`, `tests/test_ensure_history.py`)**:
+  - Case B incremental updates now fetch a 14-day overlap window and validate `Close` / `Adj Close` relative mismatch (`> 0.5%`) and boundary jumps (`> 50%`), automatically falling back to a full-history refresh (`full_fallback`) while preserving local data on empty fallback.
+- **Subset Universe Cache Replay (`src/engine/fms_cache.py`, `src/engine/backtester.py`, `src/logic/entry_gate.py`)**:
+  - Prevented unscored in-universe tickers (e.g., negative Yahoo `Adj Close` exclusions) from triggering live `FMSCalculator` fallback when replaying subset `universe_subdir` masks; added `extra_columns` and `supports_entry_gate` replay checks.
+
+### Changed
+- **`STRATEGY_DESCRIPTION.md`**: Rewritten as a human-readable SSOT documenting the 2-axis `SlotStatus` × `ActionStatus` model, full Mermaid state transition diagram, 5-step daily pipeline, and exact numeric rules with concrete examples.
+- **`.gitignore`**: Added `*.bak` and `config/*.bak` to prevent local snapshot backups from being tracked.
+
+### Unchanged
+- Production trading behavior (`Prod_v124` / N2 + Exp_A OUT unification), production FMS (`alive_pullback_v5`), Momentum policy/FMS strict sync contract, and v1.20.0 golden reproduction via `tests/harness/legacy_v120.py`.
+
 ## [v1.24.0] - 2026-12-09
 
 Promote **Exp_A** (2-axis IN/OUT unification — 1.5 Rescue removed, `LIQUIDATING` readmit via Top-20 & FMS ≥ 4.5 & Tradeable & open slot; `force_liq_on_cap=True` kept) to production default. Rejected Exp_B (`replace_weakest_at_cap`) removed.

@@ -7,7 +7,16 @@ import os
 
 from src.logic.universe import UniverseSimulator
 from src.logic.analysis import FMSCalculator
-from src.logic.strategy import StrategyEngine, Position, Order, SignalType, PositionStatus, BuyLot
+from src.logic.strategy import (
+    ActionStatus,
+    BuyLot,
+    Order,
+    Position,
+    PositionStatus,
+    SignalType,
+    SlotStatus,
+    StrategyEngine,
+)
 from src.logic.currency import (
     fx_rate_to_krw,
     fx_series_ready_for_ticker,
@@ -100,7 +109,12 @@ class Backtester:
                     f"!= backtester formula {want!r}"
                 )
             if self.entry_gate.gate_id != GATE_NONE:
-                raise ValueError("fms_provider replay supports entry gate 'gate_none' only")
+                checker = getattr(fms_provider, "supports_entry_gate", None)
+                if not (callable(checker) and checker(self.entry_gate.gate_id)):
+                    raise ValueError(
+                        f"fms_provider replay does not provide required columns for "
+                        f"entry gate {self.entry_gate.gate_id!r}"
+                    )
         # Run mode / requested+applied period (v1.18.0): "random", "fixed_date", or "unspecified".
         self.run_meta: Dict = dict(run_meta) if run_meta else {"run_mode": RUN_MODE_UNSPECIFIED}
         # Step 4/5 opt-in portfolio knobs (None → StrategyEngine production defaults).
@@ -445,7 +459,7 @@ class Backtester:
             self._reconcile_pending_with_positions()
 
             for t, p in self.positions.items():
-                if p.status == PositionStatus.LIQUIDATING and p.newly_liquidating:
+                if p.is_selling and p.newly_liquidating:
                     if t not in self.daily_events["new_liquidating"]:
                         self.daily_events["new_liquidating"].append(t)
                     p.newly_liquidating = False
@@ -469,26 +483,28 @@ class Backtester:
         date: pd.Timestamp,
         prev_status: Dict[str, PositionStatus],
     ) -> None:
-        """Log ACCUM→LIQ (liquidation_start) and LIQ→ACCUM (readmit / legacy rescue)."""
+        """Log IN->OUT (liquidation_start) and OUT->IN (readmit / legacy rescue)."""
         from src.logic.strategy import TRANSITION_READMIT
 
         for t, p in self.positions.items():
             before = prev_status.get(t)
             if before is None or before == p.status:
                 continue
-            if p.status == PositionStatus.LIQUIDATING:
+            if p.is_selling:
                 self.status_events.append({
                     "date": date,
                     "ticker": t,
                     "event": "liquidation_start",
                     "reason": p.liquidation_reason or None,
                     "shares": p.shares,
+                    "slot": p.slot.value,
+                    "action": p.action.value,
                 })
                 logger.info(
                     f"[{date.date()}] Liquidation started for {t}: {p.shares} shares, "
                     f"reason={p.liquidation_reason or 'n/a'}"
                 )
-            elif p.status == PositionStatus.ACCUMULATING:
+            elif p.is_in:
                 is_readmit = p.transition_tag == TRANSITION_READMIT
                 event = "readmit" if is_readmit else "rescue"
                 self.status_events.append({
@@ -497,15 +513,17 @@ class Backtester:
                     "event": event,
                     "reason": None,
                     "shares": p.shares,
+                    "slot": p.slot.value,
+                    "action": p.action.value,
                 })
                 if is_readmit:
                     logger.info(
-                        f"[{date.date()}] Readmit {t} to ACCUMULATING (Top20): "
+                        f"[{date.date()}] Readmit {t} to IN/BUY (Top20): "
                         f"{p.shares} shares"
                     )
                 else:
                     logger.info(
-                        f"[{date.date()}] Rescued {t} back to ACCUMULATING (FMS recovered): "
+                        f"[{date.date()}] Rescued {t} back to IN (FMS recovered): "
                         f"{p.shares} shares"
                     )
             p.transition_tag = ""
@@ -543,11 +561,11 @@ class Backtester:
                         continue
                     kept.append(order)
                     continue
-                if p is None or p.status != PositionStatus.LIQUIDATING:
+                if p is None or not p.is_selling:
                     continue
                 kept.append(order)
             elif order.signal_type == SignalType.BUY:
-                if p is not None and p.status == PositionStatus.LIQUIDATING:
+                if p is not None and p.is_selling:
                     continue
                 kept.append(order)
             else:
@@ -636,7 +654,9 @@ class Backtester:
                     self.cash -= cost_krw
                     
                     if order.ticker not in self.positions:
-                        self.positions[order.ticker] = Position(order.ticker)
+                        self.positions[order.ticker] = Position(
+                            order.ticker, in_action=ActionStatus.BUY
+                        )
                     
                     p = self.positions[order.ticker]
                     
@@ -785,6 +805,8 @@ class Backtester:
                 "current_price": curr_price,
                 "fx_to_krw": fx,
                 "status": p.status.name,
+                "slot": p.slot.value,
+                "action": p.action.value,
                 "invested": invested_krw
             })
             

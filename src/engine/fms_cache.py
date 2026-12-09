@@ -398,9 +398,16 @@ class CachedFmsProvider:
         n_workers: int = 1,
         chunk_days: Optional[int] = None,
         auto_build: bool = True,
+        universe_subdir: str = UNIVERSE_DIR,
+        extra_columns: Sequence[str] = (),
     ):
         self.cache_dir = Path(cache_dir)
         self.formula_id = formula_id
+        self.universe_subdir = str(universe_subdir or UNIVERSE_DIR)
+        self.extra_columns: Tuple[str, ...] = tuple(
+            dict.fromkeys(c for c in extra_columns if c not in FRAME_COLUMNS)
+        )
+        self._loaded_columns: set = set(FRAME_COLUMNS)
         self._want_start = (
             pd.Timestamp(start).normalize() if start is not None else None
         )
@@ -422,6 +429,17 @@ class CachedFmsProvider:
             self._ensure_range(self._want_start, self._want_end)
 
         self._load_window(self._want_start, self._want_end)
+
+    def supports_entry_gate(self, gate_id: str) -> bool:
+        """Return True iff loaded cache frames supply every column required by ``gate_id``."""
+        from src.logic.entry_gate import GATE_NONE, GATE_REQUIRED_COLUMNS
+
+        if gate_id in (GATE_NONE, "", None):
+            return True
+        req = GATE_REQUIRED_COLUMNS.get(gate_id)
+        if req is None:
+            return False
+        return all(c in self._loaded_columns for c in req)
 
     def _can_auto_build(self) -> bool:
         return bool(self._data_dir) and bool(self._master_list)
@@ -476,7 +494,7 @@ class CachedFmsProvider:
                     if (s is None or ts >= s) and (e is None or ts <= e):
                         self._dates.add(ts)
 
-        uni = _read_chunks((self.cache_dir / UNIVERSE_DIR).glob("chunk_*.parquet"), s, e)
+        uni = _read_chunks((self.cache_dir / self.universe_subdir).glob("chunk_*.parquet"), s, e)
         self._universe: Dict[pd.Timestamp, List[str]] = {}
         if len(uni):
             for d, g in uni.groupby("date", sort=False):
@@ -487,11 +505,19 @@ class CachedFmsProvider:
         self._frames: Dict[pd.Timestamp, pd.DataFrame] = {}
         if len(rows):
             rows["Tradeable"] = rows["Tradeable"].astype(bool)
+            keep_cols = [
+                c for c in (*FRAME_COLUMNS, *self.extra_columns) if c in rows.columns
+            ]
+            self._loaded_columns.update(keep_cols)
             for d, g in rows.groupby("date", sort=False):
                 frame = g.drop_duplicates(subset=["ticker"], keep="last").set_index(
                     "ticker"
-                )[list(FRAME_COLUMNS)]
+                )[keep_cols]
                 self._frames[pd.Timestamp(d).normalize()] = frame
+        elif isinstance(manifest.get("extra_columns"), list):
+            self._loaded_columns.update(
+                c for c in self.extra_columns if c in manifest["extra_columns"]
+            )
 
     def _merge_window(self, start: pd.Timestamp, end: pd.Timestamp) -> None:
         """Reload ``start..end`` from disk into the in-memory maps (after ensure)."""
@@ -501,7 +527,7 @@ class CachedFmsProvider:
                 ts = pd.Timestamp(d).normalize()
                 if s <= ts <= e:
                     self._dates.add(ts)
-        uni = _read_chunks((self.cache_dir / UNIVERSE_DIR).glob("chunk_*.parquet"), s, e)
+        uni = _read_chunks((self.cache_dir / self.universe_subdir).glob("chunk_*.parquet"), s, e)
         if len(uni):
             for d, g in uni.groupby("date", sort=False):
                 self._universe[pd.Timestamp(d).normalize()] = g["ticker"].tolist()
@@ -510,10 +536,14 @@ class CachedFmsProvider:
         )
         if len(rows):
             rows["Tradeable"] = rows["Tradeable"].astype(bool)
+            keep_cols = [
+                c for c in (*FRAME_COLUMNS, *self.extra_columns) if c in rows.columns
+            ]
+            self._loaded_columns.update(keep_cols)
             for d, g in rows.groupby("date", sort=False):
                 frame = g.drop_duplicates(subset=["ticker"], keep="last").set_index(
                     "ticker"
-                )[list(FRAME_COLUMNS)]
+                )[keep_cols]
                 self._frames[pd.Timestamp(d).normalize()] = frame
         mpath = self.cache_dir / MANIFEST_NAME
         if mpath.exists():
@@ -555,9 +585,28 @@ class CachedFmsProvider:
     ) -> pd.DataFrame:
         ts = self._check(date)
         cached = self._frames.get(ts)
-        uni = set(self._universe.get(ts, []))
-        extras = [t for t in data_map if t not in uni]
-        parts = [cached] if cached is not None and len(cached) else []
+        if self.universe_subdir != UNIVERSE_DIR:
+            # Superset cache with subset universe mask: keep only tickers in data_map
+            # (subset universe + currently held positions) that exist in cached frame.
+            # Any ticker in ``uni`` was already evaluated during superset cache build;
+            # only out-of-universe held names missing from the superset need live fallback.
+            uni = set(self._universe.get(ts, []))
+            wanted = set(data_map.keys())
+            if cached is not None and len(cached):
+                cached_sub = cached.loc[cached.index.isin(wanted)]
+            else:
+                cached_sub = None
+            cached_tickers = (
+                set(cached_sub.index)
+                if cached_sub is not None and len(cached_sub)
+                else set()
+            )
+            extras = [t for t in data_map if t not in uni and t not in cached_tickers]
+            parts = [cached_sub] if cached_sub is not None and len(cached_sub) else []
+        else:
+            uni = set(self._universe.get(ts, []))
+            extras = [t for t in data_map if t not in uni]
+            parts = [cached] if cached is not None and len(cached) else []
         if extras:
             self.fallback_calls += 1
             live = FMSCalculator.calculate_fms(
@@ -570,7 +619,10 @@ class CachedFmsProvider:
             if len(live):
                 if "FMS_RAW" not in live.columns:
                     live = live.assign(FMS_RAW=float("nan"))
-                parts.append(live[list(FRAME_COLUMNS)])
+                live_cols = [
+                    c for c in (*FRAME_COLUMNS, *self.extra_columns) if c in live.columns
+                ]
+                parts.append(live[live_cols])
         if not parts:
             return pd.DataFrame()
         out = pd.concat(parts) if len(parts) > 1 else parts[0].copy()

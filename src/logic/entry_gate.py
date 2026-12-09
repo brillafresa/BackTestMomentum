@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass, field
-from typing import Any, Dict, Mapping, Optional, Sequence
+from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -57,6 +57,35 @@ DEFAULT_GATE_PARAMS: Dict[str, Dict[str, float]] = {
     GATE_HIT_PROXY: {"max_risk": 1.2},
     GATE_VOL_CAP: {"max_vol20": 0.85},
     GATE_STALE_JUMP: {"max_stale_run": 0.05, "max_jump_share": 0.75},
+}
+
+# Feature columns inspected by each entry gate (used by CachedFmsProvider replay checks).
+_ALL_RISK_COLUMNS: Tuple[str, ...] = (
+    "DOWNSIDE_RMS_10D",
+    "WORST_LOG_RETURN_20D",
+    "EXT_FROM_HIGH_21",
+    "NEG_DAY_FRAC_10D",
+    "CHOP_RATIO",
+    "Vol20_Ann",
+    "STALE_AFTER_RUN",
+    "RECENT_JUMP_SHARE_5D",
+)
+
+GATE_REQUIRED_COLUMNS: Dict[str, Tuple[str, ...]] = {
+    GATE_NONE: (),
+    GATE_TAIL: ("DOWNSIDE_RMS_10D", "WORST_LOG_RETURN_20D"),
+    GATE_EXTENSION: ("EXT_FROM_HIGH_21", "NEG_DAY_FRAC_10D"),
+    GATE_CHOP: ("CHOP_RATIO",),
+    GATE_TAIL_AND_EXT: (
+        "DOWNSIDE_RMS_10D",
+        "WORST_LOG_RETURN_20D",
+        "EXT_FROM_HIGH_21",
+        "NEG_DAY_FRAC_10D",
+    ),
+    GATE_SOFT_SCORE: _ALL_RISK_COLUMNS,
+    GATE_HIT_PROXY: _ALL_RISK_COLUMNS,
+    GATE_VOL_CAP: ("Vol20_Ann",),
+    GATE_STALE_JUMP: ("STALE_AFTER_RUN", "RECENT_JUMP_SHARE_5D"),
 }
 
 

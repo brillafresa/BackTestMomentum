@@ -24,3 +24,5 @@ scan_results/
 
 # User specific
 universe_last_updated.txt
+*.bak
+config/*.bak

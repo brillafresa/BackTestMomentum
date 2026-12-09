@@ -21,7 +21,13 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
 
-from src.logic.strategy import BuyLot, Position, PositionStatus, StrategyEngine
+from src.logic.strategy import (
+    ActionStatus,
+    BuyLot,
+    Position,
+    PositionStatus,
+    StrategyEngine,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -257,6 +263,7 @@ def build_positions_from_snapshot(
             total_invested=avg * shares,
             highest_3d_median=float(hwm),
             status=PositionStatus.ACCUMULATING,
+            in_action=ActionStatus.HOLD,
             lots=[BuyLot(date=lot_date, price=avg, shares=shares)],
         )
     return positions, missing

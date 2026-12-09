@@ -1,6 +1,6 @@
 import pandas as pd
 import numpy as np
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Tuple
 from enum import Enum
 from dataclasses import dataclass, field
 
@@ -9,10 +9,27 @@ from src.logic.entry_gate import EntryGateConfig, GATE_NONE, passes_entry_gate
 from src.logic.tradeable import is_tradeable_in_frame
 
 
+class SlotStatus(Enum):
+    """Axis 1 — 25-slot roster membership (v1.25.0 2-axis state model)."""
+
+    IN = "IN"
+    OUT = "OUT"
+
+
+class ActionStatus(Enum):
+    """Axis 2 — daily trading action paired with SlotStatus."""
+
+    BUY = "BUY"
+    HOLD = "HOLD"
+    SELL_TREND = "SELL_TREND"
+    SELL_FORCE = "SELL_FORCE"
+    WATCH = "WATCH"
+
+
 class PositionStatus(Enum):
-    # 2-axis state model (v1.24.0):
-    #   IN  = ACCUMULATING (BUY if FMS>=4.5 & Tradeable, else HOLD)
-    #   OUT = LIQUIDATING (SELL_TREND / SELL_FORCE) + unheld (WATCH)
+    # Legacy persistence enum mapped 1:1 with the 2-axis model:
+    #   IN  = ACCUMULATING (BUY if FMS>=4.5 & Tradeable & within cap, else HOLD)
+    #   OUT = LIQUIDATING (SELL_TREND / SELL_FORCE) + unheld/0-share (WATCH)
     ACCUMULATING = 1
     LIQUIDATING = 2
 
@@ -31,6 +48,7 @@ class BuyLot:
     price: float
     shares: int
 
+
 @dataclass
 class Position:
     ticker: str
@@ -39,19 +57,105 @@ class Position:
     total_invested: float = 0.0  # listing-currency notional (for avg_price)
     highest_3d_median: float = 0.0  # For trailing stop
     status: PositionStatus = PositionStatus.ACCUMULATING
-    
+    # Axis-2 action while in IN slot (BUY vs HOLD); updated each day by StrategyEngine.
+    in_action: ActionStatus = ActionStatus.HOLD
+
     # FIFO Tracking
     lots: List[BuyLot] = field(default_factory=list)
-    
+
     # liquidation specific
     liquidation_start_total_val: float = 0.0
     liquidation_start_shares: int = 0
     liquidation_days_passed: int = 0
     newly_liquidating: bool = False
-    # ``trend_exit`` (P2) or ``force_liquidity`` (P3).
+    # ``trend_exit`` (P2 / SELL_TREND) or ``force_liquidity`` (P3 / SELL_FORCE).
     liquidation_reason: str = ""
     # Day-scoped tag for status_events (readmit); cleared after log.
     transition_tag: str = ""
+
+    @property
+    def slot(self) -> SlotStatus:
+        """Axis 1: IN (occupies 1 of 25 slots) vs OUT (0 slots)."""
+        if self.shares <= 0 or self.status == PositionStatus.LIQUIDATING:
+            return SlotStatus.OUT
+        return SlotStatus.IN
+
+    @property
+    def action(self) -> ActionStatus:
+        """Axis 2: BUY / HOLD (when IN), SELL_TREND / SELL_FORCE / WATCH (when OUT)."""
+        if self.shares <= 0:
+            return ActionStatus.WATCH
+        if self.status == PositionStatus.LIQUIDATING:
+            if self.liquidation_reason == LIQ_REASON_FORCE_LIQUIDITY:
+                return ActionStatus.SELL_FORCE
+            return ActionStatus.SELL_TREND
+        return (
+            ActionStatus.BUY
+            if self.in_action == ActionStatus.BUY
+            else ActionStatus.HOLD
+        )
+
+    @property
+    def is_in(self) -> bool:
+        """True iff held and occupying an IN (ACCUMULATING) slot."""
+        return self.status == PositionStatus.ACCUMULATING and self.shares > 0
+
+    @property
+    def is_out(self) -> bool:
+        """True iff OUT of the 25-slot roster (LIQUIDATING or 0-share WATCH)."""
+        return not self.is_in
+
+    @property
+    def is_selling(self) -> bool:
+        """True iff held on the OUT axis executing installment sells."""
+        return self.status == PositionStatus.LIQUIDATING and self.shares > 0
+
+    def set_in_action(self, action: ActionStatus) -> None:
+        """Update Axis-2 action while in an IN slot (BUY or HOLD)."""
+        if action not in (ActionStatus.BUY, ActionStatus.HOLD):
+            raise ValueError(f"IN action must be BUY or HOLD, got {action!r}")
+        self.in_action = action
+
+    def enter_in(
+        self,
+        *,
+        action: ActionStatus = ActionStatus.BUY,
+        tag: str = "",
+    ) -> None:
+        """Transition OUT (SELL_*) -> IN (ACCUMULATING) and clear liquidation state."""
+        if action not in (ActionStatus.BUY, ActionStatus.HOLD):
+            raise ValueError(f"IN action must be BUY or HOLD, got {action!r}")
+        self.status = PositionStatus.ACCUMULATING
+        self.in_action = action
+        self.liquidation_days_passed = 0
+        self.newly_liquidating = False
+        self.liquidation_start_shares = 0
+        self.liquidation_start_total_val = 0.0
+        self.liquidation_reason = ""
+        self.transition_tag = tag
+
+    def enter_out(
+        self,
+        *,
+        reason: str,
+        start_total_val: float,
+        start_shares: int,
+    ) -> None:
+        """Transition IN -> OUT (SELL_TREND or SELL_FORCE) and freeze liquidation sizing."""
+        self.status = PositionStatus.LIQUIDATING
+        self.in_action = ActionStatus.HOLD
+        self.liquidation_reason = reason
+        self.liquidation_start_total_val = float(start_total_val)
+        self.liquidation_start_shares = int(start_shares)
+        self.liquidation_days_passed = 0
+        self.newly_liquidating = True
+
+
+def position_state(pos: Optional[Position]) -> Tuple[SlotStatus, ActionStatus]:
+    """Return 2-axis ``(slot, action)`` for any ticker (``None`` -> ``(OUT, WATCH)``)."""
+    if pos is None or pos.shares <= 0:
+        return SlotStatus.OUT, ActionStatus.WATCH
+    return pos.slot, pos.action
 
 class SignalType(Enum):
     BUY = 1
@@ -224,15 +328,15 @@ class StrategyEngine:
             return False
         return fms_val >= self.FMS_CUT_EXIT
 
-    def _clear_liq_to_accum(self, p: Position, *, tag: str = "") -> None:
-        """Flip LIQUIDATING → ACCUMULATING and clear installment state."""
-        p.status = PositionStatus.ACCUMULATING
-        p.liquidation_days_passed = 0
-        p.newly_liquidating = False
-        p.liquidation_start_shares = 0
-        p.liquidation_start_total_val = 0.0
-        p.liquidation_reason = ""
-        p.transition_tag = tag
+    def _clear_liq_to_accum(
+        self,
+        p: Position,
+        *,
+        tag: str = "",
+        action: ActionStatus = ActionStatus.BUY,
+    ) -> None:
+        """Flip OUT (SELL_*) -> IN (ACCUMULATING) and clear installment state."""
+        p.enter_in(action=action, tag=tag)
 
     def _rescue_liquidating_above_exit(
         self,
@@ -242,17 +346,16 @@ class StrategyEngine:
         positions_to_close_intraday: List[str],
     ) -> None:
         """
-        Priority-2 (trend_exit) LIQUIDATING only: FMS >= 1.5 → stop sells
-        (→ ACCUMULATING). Priority-3 force_liquidity never auto-rescues.
-        Not Top20 / slot / vol gated. Same-day newly_liquidating excluded.
-        Subsequent §3.B absolute cuts decide 0 / mid-tier / high-tier buys.
-        Disabled when ``unify_out_no_rescue`` (re-entry only via Top20 admit).
+        Legacy opt-out (``unify_out_no_rescue=False``) only — v1.20.0 golden compat.
+
+        Priority-2 (SELL_TREND) LIQUIDATING only: FMS >= 1.5 -> stop sells (-> IN).
+        Priority-3 SELL_FORCE never auto-rescues. Disabled in production default.
         """
         if self.unify_out_no_rescue:
             return
         closed = set(positions_to_close_intraday)
         for ticker, p in positions.items():
-            if p.status != PositionStatus.LIQUIDATING:
+            if not p.is_selling:
                 continue
             if p.newly_liquidating:
                 continue
@@ -262,7 +365,7 @@ class StrategyEngine:
                 continue
             if not self.meets_rescue_gate(ticker, universe_fms):
                 continue
-            self._clear_liq_to_accum(p, tag="")
+            self._clear_liq_to_accum(p, tag="", action=ActionStatus.HOLD)
 
     def prior_day_3d_median(
         self,
@@ -299,13 +402,9 @@ class StrategyEngine:
         new_buys: Optional[List[str]] = None,
         positions_to_close_intraday: Optional[List[str]] = None,
     ) -> int:
-        """ACCUM slots: held ACCUM excluding intraday full exits + same-day unheld admits."""
+        """IN slots: held IN excluding intraday/deferred full exits + same-day unheld admits."""
         closed = set(positions_to_close_intraday or [])
-        n = sum(
-            1
-            for t, p in positions.items()
-            if p.status == PositionStatus.ACCUMULATING and t not in closed
-        )
+        n = sum(1 for t, p in positions.items() if p.is_in and t not in closed)
         for t in new_buys or []:
             if t not in positions:
                 n += 1
@@ -484,9 +583,7 @@ class StrategyEngine:
         closed = set(positions_to_close_intraday)
         ban = set(displaced_today or ())
         accum_set = {
-            t
-            for t, p in positions.items()
-            if p.status == PositionStatus.ACCUMULATING and t not in closed
+            t for t, p in positions.items() if p.is_in and t not in closed
         } | set(new_buys)
 
         ordered = universe_fms.sort_values("FMS", ascending=False)
@@ -503,10 +600,7 @@ class StrategyEngine:
             is_liq_readmit = False
             if cand in positions:
                 held = positions[cand]
-                if (
-                    self.unify_out_no_rescue
-                    and held.status == PositionStatus.LIQUIDATING
-                ):
+                if self.unify_out_no_rescue and held.is_selling:
                     is_liq_readmit = True
                 else:
                     continue
@@ -533,7 +627,9 @@ class StrategyEngine:
                 continue
 
             if is_liq_readmit:
-                self._clear_liq_to_accum(positions[cand], tag=TRANSITION_READMIT)
+                self._clear_liq_to_accum(
+                    positions[cand], tag=TRANSITION_READMIT, action=ActionStatus.BUY
+                )
                 if potential_buys is not None and cand not in potential_buys:
                     potential_buys.append(cand)
             else:
@@ -562,8 +658,11 @@ class StrategyEngine:
         displaced_today: set = set()
         intraday_proceeds_krw = 0.0
 
+        # Reset day-scoped markers; IN positions default to HOLD until BUY-qualified.
         for p in list(positions.values()):
             p.transition_tag = ""
+            if p.is_in:
+                p.set_in_action(ActionStatus.HOLD)
 
         for p in list(positions.values()):
             df = data_map.get(p.ticker)
@@ -717,45 +816,55 @@ class StrategyEngine:
             positions_to_close_intraday,
         )
 
+        # Step 2: Trend exit (IN -> OUT/SELL_TREND) & existing IN buy/hold sizing
         buy_capital_needed = 0.0
         potential_buys = []
-        
+
         for ticker, p in positions.items():
             if ticker in positions_to_close_intraday or ticker in blocked_from_buy:
                 continue
 
-            if p.status == PositionStatus.ACCUMULATING:
+            if p.is_in:
                 df = data_map.get(ticker)
                 if self.meets_trend_exit_gate(ticker, universe_fms):
-                     current_close = (
-                         float(df["Close"].iloc[-1]) if df is not None and not df.empty else 0.0
-                     )
-                     p.status = PositionStatus.LIQUIDATING
-                     p.liquidation_start_total_val = self._krw_value(
-                         ticker, p.shares, current_close, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
-                     )
-                     p.liquidation_start_shares = p.shares
-                     p.liquidation_days_passed = 0
-                     p.newly_liquidating = True
-                     p.liquidation_reason = LIQ_REASON_TREND_EXIT
-                
-                if p.status == PositionStatus.ACCUMULATING:
+                    current_close = (
+                        float(df["Close"].iloc[-1])
+                        if df is not None and not df.empty
+                        else 0.0
+                    )
+                    p.enter_out(
+                        reason=LIQ_REASON_TREND_EXIT,
+                        start_total_val=self._krw_value(
+                            ticker,
+                            p.shares,
+                            current_close,
+                            date,
+                            fx_usdkrw,
+                            fx_jpykrw,
+                            fx_hkdkrw,
+                        ),
+                        start_shares=p.shares,
+                    )
+
+                if p.is_in:
                     accum_now = {
-                        t
-                        for t, pos in positions.items()
-                        if pos.status == PositionStatus.ACCUMULATING
+                        t for t, pos in positions.items() if pos.is_in
                     }
                     tv = self._get_target_value(ticker, universe_fms, accum_now)
                     if tv <= 0:
+                        p.set_in_action(ActionStatus.HOLD)
                         continue
                     df_acc = data_map.get(ticker)
                     if df_acc is not None and self._within_buy_price_cap(
                         ticker, df_acc, tv, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
                     ):
+                        p.set_in_action(ActionStatus.BUY)
                         buy_capital_needed += tv
                         potential_buys.append(ticker)
+                    else:
+                        p.set_in_action(ActionStatus.HOLD)
 
-        # 4. Entry Signals (unheld new admits under Max positions)
+        # Step 3: Entry1 — new admits (WATCH -> IN/BUY) & readmits (SELL_* -> IN/BUY)
         new_buys: List[str] = []
         accumulating_count = self._accumulating_slot_count(
             positions, new_buys, positions_to_close_intraday
@@ -782,14 +891,14 @@ class StrategyEngine:
             positions, new_buys, positions_to_close_intraday
         )
 
-        # Liquidity check: force holdings into LIQUIDATING (midpoint, then FMS bottom-half by mark KRW)
+        # Step 4: Force circulation (IN -> OUT/SELL_FORCE) & Entry2 slot refill
         current_projected_cash = cash_balance + intraday_proceeds_krw
 
         for ticker, p in positions.items():
             if ticker in positions_to_close_intraday:
                 continue
 
-            if p.status == PositionStatus.LIQUIDATING:
+            if p.is_selling:
                 df = data_map.get(ticker)
                 curr_price = df["Close"].iloc[-1] if df is not None else 0
                 curr_val = self._krw_value(
@@ -820,10 +929,10 @@ class StrategyEngine:
         # Run when cash-short, or full when force_liq_on_cap (default True).
         # force_liq_on_cap=False: slot-full only blocks new entries via remaining_spots.
         if is_short_cash or (is_full and self.force_liq_on_cap):
-            # Group 1 / cand_info: ALL ACCUM (doc §3.C), not only potential_buys
+            # Group 1 / cand_info: ALL IN positions, not only potential_buys
             cand_info = []
             for ticker, p in positions.items():
-                if p.status != PositionStatus.ACCUMULATING:
+                if not p.is_in:
                     continue
                 if ticker in positions_to_close_intraday or ticker in blocked_from_buy:
                     continue
@@ -861,16 +970,15 @@ class StrategyEngine:
                 nonlocal liquidated_count, accumulating_count, buy_capital_needed, current_projected_cash
                 tick = c["ticker"]
                 p = positions[tick]
-                if p.status != PositionStatus.ACCUMULATING:
+                if not p.is_in:
                     return
-                p.status = PositionStatus.LIQUIDATING
-                p.newly_liquidating = True
-                p.liquidation_reason = LIQ_REASON_FORCE_LIQUIDITY
-                p.liquidation_start_total_val = self._krw_value(
-                    tick, p.shares, c["price"], date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
+                p.enter_out(
+                    reason=LIQ_REASON_FORCE_LIQUIDITY,
+                    start_total_val=self._krw_value(
+                        tick, p.shares, c["price"], date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
+                    ),
+                    start_shares=p.shares,
                 )
-                p.liquidation_start_shares = p.shares
-                p.liquidation_days_passed = 0
                 displaced_today.add(tick)
 
                 if tick in potential_buys:
@@ -878,8 +986,7 @@ class StrategyEngine:
                     accum_now = {
                         t
                         for t, pos in positions.items()
-                        if pos.status == PositionStatus.ACCUMULATING
-                        and t not in positions_to_close_intraday
+                        if pos.is_in and t not in positions_to_close_intraday
                     } | set(new_buys)
                     buy_capital_needed -= self._get_target_value(
                         tick, universe_fms, accum_now | {tick}
@@ -929,15 +1036,14 @@ class StrategyEngine:
                     break
                 _force_liquidate(c)
 
-            # Group 2: FMS bottom-half ACCUM by Day-T mark KRW ascending
+            # Group 2: FMS bottom-half IN by Day-T mark KRW ascending
             is_short_cash = current_projected_cash < buy_capital_needed
             is_full = accumulating_count >= self.max_positions
             if (is_short_cash or is_full) and liquidated_count < 10:
                 accum_g2 = {
                     t
                     for t, pos in positions.items()
-                    if pos.status == PositionStatus.ACCUMULATING
-                    and t not in positions_to_close_intraday
+                    if pos.is_in and t not in positions_to_close_intraday
                 }
                 cohort_vals: List[float] = []
                 for t in accum_g2:
@@ -975,8 +1081,7 @@ class StrategyEngine:
                         break
                     _force_liquidate(c)
 
-            # Same-day slot replace: refill new entries into freed spots
-            # (exclude same-day displacement / force_liquidity tickers).
+            # Same-day slot replace (Entry2): refill freed spots (exclude displaced_today).
             accumulating_count = self._accumulating_slot_count(
                 positions, new_buys, positions_to_close_intraday
             )
@@ -998,12 +1103,12 @@ class StrategyEngine:
                 displaced_today=displaced_today,
             )
 
-        # Generate Final Orders
+        # Step 5: Generate Final Orders (OUT installment SELLs first, then IN BUYs)
         for ticker, p in positions.items():
             if ticker in positions_to_close_intraday:
                 continue
 
-            if p.status == PositionStatus.LIQUIDATING:
+            if p.is_selling:
                 df = data_map.get(ticker)
                 # Doc §5: no session bar → keep pending fills; do not schedule another slice
                 if df is None or not has_bar_on(df, date):
@@ -1016,7 +1121,7 @@ class StrategyEngine:
                 start_val = p.liquidation_start_total_val or curr_val
                 qty_to_sell = 0
                 scheduled = False
-                
+
                 if start_val <= 1_000_000:
                     small = self.LIQ_SMALL_DAILY_KRW
                     if curr_val < small:
@@ -1046,8 +1151,7 @@ class StrategyEngine:
         accum_for_budget = {
             t
             for t, pos in positions.items()
-            if pos.status == PositionStatus.ACCUMULATING
-            and t not in positions_to_close_intraday
+            if pos.is_in and t not in positions_to_close_intraday
         } | set(new_buys)
         seen_buy: set = set()
         for ticker in potential_buys + new_buys:
@@ -1056,7 +1160,7 @@ class StrategyEngine:
             seen_buy.add(ticker)
             if ticker in blocked_from_buy or ticker in positions_to_close_intraday:
                 continue
-            if ticker in positions and positions[ticker].status == PositionStatus.LIQUIDATING:
+            if ticker in positions and positions[ticker].is_selling:
                 continue
 
             tv = self._get_target_value(ticker, universe_fms, accum_for_budget)

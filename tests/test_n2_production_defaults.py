@@ -54,7 +54,7 @@ def test_backtester_fms_meta_mirrors_n2(tmp_path):
     assert bt._fms_meta["intraday_hard_stop_guard_pct"] is None
     assert bt._fms_meta["unify_out_no_rescue"] is True
     assert "replace_weakest_at_cap" not in bt._fms_meta
-    assert APP_VERSION == "v1.24.0"
+    assert APP_VERSION == "v1.25.0"
 
 
 def test_dashboard_run_command_has_no_strategy_overrides():

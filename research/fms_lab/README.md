@@ -24,6 +24,7 @@ Never import `research.*` from `src/` production paths. Research may import `src
 | 4.5 | Next-open HS + `force_liq_on_cap` | `run_step45_next_open`, `report_step45_next_open` | `test_step45_next_open` → **N2** winner |
 | 5 | Trail modes + HS guard (opt-in) | `run_step5_trailing_guard`, `report_step5_trailing_guard` | `test_step5_trailing_guard` (guards **not** promoted) |
 | Promote | N2 → production defaults | — | `test_n2_production_defaults`; v1.20 golden via `tests/harness/legacy_v120.py` |
+| Stage 3 | US 1st-stage prefilter & Clean Core-4 verification | `build_stage3_prefilter_cache`, `run_stage3_prefilter`, `report_stage3_prefilter` | `test_stage3_prefilter_plumbing` → **`Prod_v124` retained** (current US prefilter + `unify_out_no_rescue=True` + `force_liq_on_cap=True`) |
 
 ## Typical commands
 

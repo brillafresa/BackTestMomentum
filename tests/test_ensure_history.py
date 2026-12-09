@@ -102,25 +102,103 @@ def test_case_c_skip_when_local_covers_needed_end(tmp_path):
 
 def test_case_b_incremental_merge(tmp_path):
     storage = StorageManager(data_dir=str(tmp_path / "data"))
-    local = _ohlcv("2024-01-02", 5)  # last ~ Jan 8
+    full_series = _ohlcv("2024-01-02", 10, close0=100.0)
+    local = full_series.iloc[:5]  # first 5 bdays
     storage.save_data("CCC", local)
     local_last = last_bar_date(local)
-    # New bars after local_last
-    new = _ohlcv(
-        (local_last + pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
-        5,
-        close0=200.0,
-    )
+    # Overlapping tail (last 3 bars of local + 5 new bars) with continuous prices
+    new = full_series.iloc[2:]
     fetcher = MockFetcher(incremental=new)
     needed = last_bar_date(new)
     status = ensure_ticker_history(storage, fetcher, "CCC", needed)
     assert status == "incremental"
     assert fetcher.calls[0]["start"] is not None
+    assert fetcher.calls[0]["start"] <= local_last  # overlap window requested
     assert fetcher.calls[0]["end"] is not None
     merged = storage.load_data("CCC")
     assert last_bar_date(merged) == needed
     assert "Adj Close" in merged.columns
-    assert len(merged) == len(local) + len(new)
+    assert len(merged) == len(full_series)
+
+
+def test_case_b_overlap_close_mismatch_triggers_full_fallback(tmp_path):
+    """Retroactive reverse-split (10x Close diff in overlap) forces full re-download."""
+    storage = StorageManager(data_dir=str(tmp_path / "data"))
+    local = _ohlcv("2024-01-02", 10, close0=1.0)
+    storage.save_data("SPLT", local)
+    local_last = last_bar_date(local)
+
+    # Full history adjusted 10x after 1-for-10 reverse split
+    full_adj = _ohlcv("2024-01-02", 15, close0=10.0)
+    inc_adj = full_adj.iloc[5:]  # overlaps local's last 5 bars with 10x price
+    fetcher = MockFetcher(full=full_adj, incremental=inc_adj)
+
+    status = ensure_ticker_history(storage, fetcher, "SPLT", last_bar_date(full_adj))
+    assert status == "full_fallback"
+    assert len(fetcher.calls) == 2
+    assert fetcher.calls[0]["start"] is not None
+    assert fetcher.calls[1]["start"] is None
+    assert fetcher.calls[1]["period"] == "10y"
+    saved = storage.load_data("SPLT")
+    pd.testing.assert_frame_equal(saved, full_adj, check_freq=False)
+
+
+def test_case_b_overlap_adj_close_mismatch_triggers_full_fallback(tmp_path):
+    """Retroactive dividend adjustment (>0.5% Adj Close diff in overlap) triggers full fallback."""
+    storage = StorageManager(data_dir=str(tmp_path / "data"))
+    full_raw = _ohlcv("2024-01-02", 15, close0=100.0)
+    local = full_raw.iloc[:10].copy()
+    storage.save_data("DIVX", local)
+
+    # Same Close, but Adj Close shifted down 3% retroactively
+    full_adj = full_raw.copy()
+    full_adj["Adj Close"] = full_adj["Adj Close"] * 0.97
+    inc_adj = full_adj.iloc[5:].copy()
+    fetcher = MockFetcher(full=full_adj, incremental=inc_adj)
+
+    status = ensure_ticker_history(storage, fetcher, "DIVX", last_bar_date(full_adj))
+    assert status == "full_fallback"
+    assert len(fetcher.calls) == 2
+    saved = storage.load_data("DIVX")
+    pd.testing.assert_frame_equal(saved, full_adj, check_freq=False)
+
+
+def test_case_b_boundary_jump_without_overlap_triggers_full_fallback(tmp_path):
+    """When fetcher returns no overlapping bars and seam jumps >50%, fall back to full."""
+    storage = StorageManager(data_dir=str(tmp_path / "data"))
+    local = _ohlcv("2024-01-02", 5, close0=10.0)  # ends at 14.0
+    storage.save_data("JUMP", local)
+    local_last = last_bar_date(local)
+
+    # Disjoint tail jumping 10x (+900%) across seam
+    inc_jump = _ohlcv(
+        (local_last + pd.Timedelta(days=1)).strftime("%Y-%m-%d"), 5, close0=140.0
+    )
+    full_clean = _ohlcv("2024-01-02", 10, close0=100.0)
+    fetcher = MockFetcher(full=full_clean, incremental=inc_jump)
+
+    status = ensure_ticker_history(storage, fetcher, "JUMP", last_bar_date(inc_jump))
+    assert status == "full_fallback"
+    assert len(fetcher.calls) == 2
+    saved = storage.load_data("JUMP")
+    pd.testing.assert_frame_equal(saved, full_clean, check_freq=False)
+
+
+def test_case_b_full_fallback_empty_preserves_local(tmp_path):
+    """If fallback full download returns empty, existing local parquet must remain intact."""
+    storage = StorageManager(data_dir=str(tmp_path / "data"))
+    local = _ohlcv("2024-01-02", 10, close0=1.0)
+    storage.save_data("SAFE", local)
+    before = storage.load_data("SAFE").copy()
+
+    inc_conflict = _ohlcv("2024-01-09", 10, close0=10.0)
+    fetcher = MockFetcher(full=pd.DataFrame(), incremental=inc_conflict)
+
+    status = ensure_ticker_history(storage, fetcher, "SAFE", last_bar_date(inc_conflict))
+    assert status == "skip"
+    assert len(fetcher.calls) == 2
+    after = storage.load_data("SAFE")
+    pd.testing.assert_frame_equal(before, after)
 
 
 def test_case_b_empty_incremental_keeps_local(tmp_path):
@@ -161,14 +239,11 @@ def test_reference_ensure_without_market_last_extends_stale_cache(tmp_path):
     (That bug left bounds.last stuck e.g. 2026-08-25 while UI end was today.)
     """
     storage = StorageManager(data_dir=str(tmp_path / "data"))
-    local = _ohlcv("2026-08-01", 20)  # ends ~ late Aug
+    full_voo = _ohlcv("2026-08-03", 30, close0=300.0)
+    local = full_voo.iloc[:20]  # ends ~ late Aug
     storage.save_data("VOO", local)
     local_last = last_bar_date(local)
-    new = _ohlcv(
-        (local_last + pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
-        10,
-        close0=300.0,
-    )
+    new = full_voo.iloc[15:]  # overlaps last 5 bars + 10 new bars
     fetcher = MockFetcher(incremental=new)
     # With market_last=local_last → skip (old buggy REFERENCE path)
     assert (
