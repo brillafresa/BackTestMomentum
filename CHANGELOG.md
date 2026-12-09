@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.25.1] - 2026-12-10
+
+Add the isolated **Final Gate Verification Harness & Benchmark/Cost-Sensitivity Suite** (`research/final_gate/`) comparing forward-patched `v1.13.16` (`#1-#10` defect/infra/universe fixes applied, `#11-#21` strategy rules verbatim) against unmodified production `v1.25.0` across `full` (`2018-01-01..2026-12-07`), `ytd2026_clean`, and `ytd2026_snapshot` (`config/initial_snapshot_20260101.json.bak`), and sync harness/documentation SSOTs.
+
+### Added
+- **Isolated Final Gate Harness (`research/final_gate/`)**:
+  - `strategy_v113.py`: Verbatim `5300870` (`v1.13.16`) `StrategyEngineV113` with `#2` trailing full-exit slot release and `#4` duplicate-index guard, plus `V113Minus999FmsProvider` restoring `#11` (`~Tradeable -> FMS=-999.0`) on top of shared `cache_pure` (`universe_prod` + `Vol20_Ann`).
+  - `run_final_gate.py`: Parallel (`workers=4`) 6-run sweep writing isolated artifacts under `logs/final_gate_v113_vs_v125/runs/` without touching `src/`.
+  - `report_final_gate.py`: Generates Q1 (`v1.25.0` vs `v1.13.16`) and Q2 (`VOO KRW/USD`, `VOO+Cash`, `QQQ KRW`, `102110.KS`, Alpha/Beta/IR/Capture/1Y&3Y rolling win rate, FIFO round-trip Win Rate & Profit Factor, and `0.10%/0.20%/0.30%` one-way transaction-cost sensitivity) reports under `logs/final_gate_v113_vs_v125/reports/`.
+  - `research/final_gate/tests/` (`test_final_gate_v113.py`, `test_report_final_gate.py`, 15 isolated tests): Verifies every backport/original rule (`#2`, `#3`, `#4`, `#11`, `#12`, `#13-#19`), `initial_snapshot` parity, and report/cost-drag math.
+- **Documentation Sync**: Updated `TODO.md`, `HARNESS_RULES.md`, `.cursorrules`, `README.md`, and `src/metadata.py` (`v1.25.1`).
+
+### Unchanged
+- Production trading engine, FMS formula (`alive_pullback_v5`), universe policy, and all `src/logic/` / `src/engine/` behavior remain identical to `v1.25.0`.
+
 ## [v1.25.0] - 2026-12-09
 
 Consolidate **`Prod_v124`** (OUT unified / no 1.5 Rescue + `force_liq_on_cap=True` + current US 1st-stage prefilter) as the official production strategy after Clean Stage 3 Core-4 verification, refactor the position state model to the explicit 2-axis `SlotStatus` × `ActionStatus` design (zero behavior change), permanently harden incremental Parquet merges against split seams, and overhaul `STRATEGY_DESCRIPTION.md`.
