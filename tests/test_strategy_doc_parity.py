@@ -163,34 +163,76 @@ def test_newly_force_liquidated_not_rescued_same_day():
         assert positions[t].liquidation_reason == LIQ_REASON_FORCE_LIQUIDITY
 
 
-def test_priority3_force_liq_never_auto_rescued():
-    """Priority-3 LIQUIDATING stays selling even when FMS >= 1.5 next cycle."""
+def test_priority3_force_liq_next_day_unified_out_vs_legacy():
+    """v1.24.0: P3 force_liq is on unified OUT axis (hold-band stays LIQ; Top20+>=4.5 readmits next day+).
+    Legacy unify_out_no_rescue=False never auto-rescues P3 force_liq.
+    """
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
-    engine = StrategyEngine(
-        max_positions=5, entry_gate=EntryGateConfig(gate_id=GATE_NONE)
-    )
     flat = _flat(60, 100.0)
     day = flat.index[-1]
-    pos = Position(
-        "P3.KS",
-        shares=5,
-        avg_price=50.0,
-        total_invested=250.0,
-        highest_3d_median=50.0,
-        status=PositionStatus.LIQUIDATING,
-        liquidation_start_shares=5,
-        liquidation_start_total_val=500.0,
-        newly_liquidating=False,
-        liquidation_reason=LIQ_REASON_FORCE_LIQUIDITY,
+
+    def _p3() -> Position:
+        return Position(
+            "P3.KS",
+            shares=5,
+            avg_price=50.0,
+            total_invested=250.0,
+            highest_3d_median=50.0,
+            status=PositionStatus.LIQUIDATING,
+            liquidation_start_shares=5,
+            liquidation_start_total_val=500.0,
+            newly_liquidating=False,
+            liquidation_reason=LIQ_REASON_FORCE_LIQUIDITY,
+        )
+
+    # Default v1.24.0: hold-band FMS=2.0 stays LIQUIDATING
+    eng_v124 = StrategyEngine(
+        max_positions=5, entry_gate=EntryGateConfig(gate_id=GATE_NONE)
     )
-    fms = pd.DataFrame({"FMS": [8.0]}, index=["P3.KS"])
-    orders = engine.get_orders(
-        day, {"P3.KS": pos}, fms, {"P3.KS": flat}, cash_balance=1e9
+    pos_hold = _p3()
+    orders_hold = eng_v124.get_orders(
+        day,
+        {"P3.KS": pos_hold},
+        pd.DataFrame({"FMS": [2.0]}, index=["P3.KS"]),
+        {"P3.KS": flat},
+        cash_balance=1e9,
     )
-    assert pos.status == PositionStatus.LIQUIDATING
-    assert pos.liquidation_reason == LIQ_REASON_FORCE_LIQUIDITY
-    assert any(o.signal_type == SignalType.SELL for o in orders)
+    assert pos_hold.status == PositionStatus.LIQUIDATING
+    assert pos_hold.liquidation_reason == LIQ_REASON_FORCE_LIQUIDITY
+    assert any(o.signal_type == SignalType.SELL for o in orders_hold)
+
+    # Default v1.24.0: next day+ Top20 & FMS>=4.5 & open slot readmits
+    pos_readmit = _p3()
+    orders_readmit = eng_v124.get_orders(
+        day,
+        {"P3.KS": pos_readmit},
+        pd.DataFrame({"FMS": [8.0]}, index=["P3.KS"]),
+        {"P3.KS": flat},
+        cash_balance=1e9,
+    )
+    assert pos_readmit.status == PositionStatus.ACCUMULATING
+    assert pos_readmit.transition_tag == "readmit"
+    assert any(o.signal_type == SignalType.BUY for o in orders_readmit)
+    assert not any(o.signal_type == SignalType.SELL for o in orders_readmit)
+
+    # Legacy opt-out: P3 force_liq never auto-rescued even at FMS=8.0
+    eng_legacy = StrategyEngine(
+        max_positions=5,
+        unify_out_no_rescue=False,
+        entry_gate=EntryGateConfig(gate_id=GATE_NONE),
+    )
+    pos_legacy = _p3()
+    orders_legacy = eng_legacy.get_orders(
+        day,
+        {"P3.KS": pos_legacy},
+        pd.DataFrame({"FMS": [8.0]}, index=["P3.KS"]),
+        {"P3.KS": flat},
+        cash_balance=1e9,
+    )
+    assert pos_legacy.status == PositionStatus.LIQUIDATING
+    assert pos_legacy.liquidation_reason == LIQ_REASON_FORCE_LIQUIDITY
+    assert any(o.signal_type == SignalType.SELL for o in orders_legacy)
 
 
 def test_liquidating_below_exit_keeps_selling():
@@ -221,8 +263,8 @@ def test_liquidating_below_exit_keeps_selling():
     assert any(o.signal_type == SignalType.SELL for o in orders)
 
 
-def test_liquidating_hold_band_stops_sells_without_buy():
-    """1.5 ≤ FMS < 4.5 → ACCUM (stop sells) + §3.B tv=0 (no BUY)."""
+def test_liquidating_hold_band_continues_selling_under_v124():
+    """v1.24.0: 1.5 <= FMS < 4.5 does NOT Rescue LIQUIDATING; scheduled SELL continues."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -245,24 +287,26 @@ def test_liquidating_hold_band_stops_sells_without_buy():
     orders = engine.get_orders(
         day, {"HOLD.KS": pos}, fms, {"HOLD.KS": flat}, cash_balance=1e9
     )
-    assert pos.status == PositionStatus.ACCUMULATING
+    assert pos.status == PositionStatus.LIQUIDATING
     assert not any(o.signal_type == SignalType.BUY for o in orders)
-    assert not any(o.signal_type == SignalType.SELL for o in orders)
+    assert any(o.signal_type == SignalType.SELL for o in orders)
 
 
-def test_rescue_not_gated_on_top20_or_slot():
-    """FMS ≥ 1.5 stops sells even when ACCUM slots are full (not Top20 admit)."""
+def test_readmit_gated_on_open_slot_under_v124():
+    """v1.24.0: LIQUIDATING cannot readmit when ACCUM slots are full (no 1.5 Rescue)."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
-        max_positions=1, entry_gate=EntryGateConfig(gate_id=GATE_NONE)
+        max_positions=1,
+        force_liq_on_cap=False,
+        entry_gate=EntryGateConfig(gate_id=GATE_NONE),
     )
     flat = _flat(60, 100.0)
     day = flat.index[-1]
     positions = {
         "SLOT": _accum("SLOT", avg=50.0),
-        "RESCUE": Position(
-            "RESCUE",
+        "LIQ": Position(
+            "LIQ",
             shares=5,
             avg_price=50.0,
             total_invested=250.0,
@@ -273,15 +317,14 @@ def test_rescue_not_gated_on_top20_or_slot():
             liquidation_reason=LIQ_REASON_TREND_EXIT,
         ),
     }
-    # RESCUE stronger so over-capacity Priority-3 hits SLOT, not RESCUE.
-    fms = pd.DataFrame({"FMS": [8.0, 3.0]}, index=["RESCUE", "SLOT"])
-    data_map = {"SLOT": flat, "RESCUE": flat.copy()}
+    fms = pd.DataFrame({"FMS": [8.0, 3.0]}, index=["LIQ", "SLOT"])
+    data_map = {"SLOT": flat, "LIQ": flat.copy()}
     engine.get_orders(day, positions, fms, data_map, cash_balance=1e9)
-    assert positions["RESCUE"].status == PositionStatus.ACCUMULATING
+    assert positions["LIQ"].status == PositionStatus.LIQUIDATING
 
 
-def test_rescue_then_accum_budget_tiers():
-    """After FMS≥1.5 rescue, §3.B cuts size buys (5.0→200k mid tier, 9.0→300k high tier)."""
+def test_readmit_then_accum_budget_tiers():
+    """v1.24.0: Top20 + FMS>=4.5 + open slot readmits LIQ and sizes buys (600k mid / 900k high)."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -320,8 +363,8 @@ def test_rescue_then_accum_budget_tiers():
     assert buys9 and buys9[0].target_value == 900_000.0
 
 
-def test_rescue_ignores_tradeable_but_budget_respects_it():
-    """FMS≥1.5 + Tradeable=False → stop sells (ACCUM) but tv=0 (no BUY)."""
+def test_readmit_blocked_when_not_tradeable():
+    """v1.24.0: FMS>=4.5 + Tradeable=False blocks readmit (stays LIQUIDATING, keeps selling)."""
     from src.logic.entry_gate import EntryGateConfig, GATE_NONE
 
     engine = StrategyEngine(
@@ -340,13 +383,13 @@ def test_rescue_ignores_tradeable_but_budget_respects_it():
         liquidation_start_total_val=500.0,
         liquidation_reason=LIQ_REASON_TREND_EXIT,
     )
-    fms = pd.DataFrame({"FMS": [2.0], "Tradeable": [False]}, index=["NT.KS"])
+    fms = pd.DataFrame({"FMS": [8.0], "Tradeable": [False]}, index=["NT.KS"])
     orders = engine.get_orders(
         day, {"NT.KS": pos}, fms, {"NT.KS": flat}, cash_balance=1e9
     )
-    assert pos.status == PositionStatus.ACCUMULATING
+    assert pos.status == PositionStatus.LIQUIDATING
     assert not any(o.signal_type == SignalType.BUY for o in orders)
-    assert not any(o.signal_type == SignalType.SELL for o in orders)
+    assert any(o.signal_type == SignalType.SELL for o in orders)
 
 
 # --- Trailing: prior-day 3d median activation ---

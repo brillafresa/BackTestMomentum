@@ -20,7 +20,7 @@ import pytest
 
 from src.data.storage import StorageManager
 from src.engine.backtester import Backtester
-from src.engine.fms_cache import CachedFmsProvider, build_fms_cache
+from src.engine.fms_cache import CachedFmsProvider, build_fms_cache, ensure_fms_cache_coverage
 from src.logic.fms_features import PRODUCTION_FORMULA_ID
 from src.logic.fms_lab.formulas_step25 import STEP25_M4
 from tests.harness.step3b_world import BT_END, BT_START, build_trend_world
@@ -113,6 +113,66 @@ def test_provider_rejects_formula_mismatch(world_and_cache):
     provider = CachedFmsProvider(cache_dir, STEP25_M4)
     with pytest.raises(ValueError, match="formula"):
         _run(world_dir, syms, fx, root / "mismatch", PRODUCTION_FORMULA_ID, provider=provider)
+
+
+def test_provider_auto_extends_missing_tail(world_and_cache):
+    """Short cache + longer want_end → ensure builds the gap; no KeyError."""
+    root, world_dir, syms, fx, cache_dir, _ = world_and_cache
+    usd, jpy, hkd = fx
+    short_end = BT_START + pd.Timedelta(days=20)
+    # Rebuild a truncated view by ensuring only the short window into a fresh dir.
+    short_dir = root / "cache_short"
+    build_fms_cache(
+        data_dir=str(world_dir),
+        master_list=syms,
+        start=BT_START,
+        end=short_end,
+        formula_ids=FIDS,
+        out_dir=short_dir,
+        fx_usdkrw=usd,
+        fx_jpykrw=jpy,
+        fx_hkdkrw=hkd,
+        n_workers=1,
+        chunk_days=10,
+    )
+    late = short_end + pd.Timedelta(days=14)
+    # Normalize to a business day inside BT_END.
+    late = pd.Timestamp(pd.bdate_range(late, periods=1)[0])
+    assert late <= BT_END
+    provider = CachedFmsProvider(
+        short_dir,
+        PRODUCTION_FORMULA_ID,
+        start=BT_START,
+        end=BT_END,
+        data_dir=str(world_dir),
+        master_list=syms,
+        fx_usdkrw=usd,
+        fx_jpykrw=jpy,
+        fx_hkdkrw=hkd,
+        n_workers=1,
+        chunk_days=10,
+    )
+    assert provider.extend_builds >= 1
+    uni = provider.universe(late)
+    assert isinstance(uni, list)
+    # Mid-run miss path: drop a date from memory then ask again.
+    miss = late
+    provider._dates.discard(miss.normalize())
+    provider._universe.pop(miss.normalize(), None)
+    provider._frames.pop(miss.normalize(), None)
+    again = provider.universe(miss)
+    assert isinstance(again, list)
+    assert ensure_fms_cache_coverage(
+        short_dir,
+        data_dir=str(world_dir),
+        master_list=syms,
+        start=BT_START,
+        end=BT_END,
+        fx_usdkrw=usd,
+        fx_jpykrw=jpy,
+        fx_hkdkrw=hkd,
+        n_workers=1,
+    )["chunks_built"] == 0
 
 
 @pytest.mark.parametrize("fid", FIDS)

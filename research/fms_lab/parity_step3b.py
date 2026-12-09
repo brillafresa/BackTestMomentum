@@ -102,7 +102,18 @@ def main(argv=None) -> int:
     live = run_bt(args.start, args.end, storage, master, fx, out / "live_logs")
     t_live = time.perf_counter() - t0
 
-    provider = CachedFmsProvider(out / "cache", PRODUCTION_FORMULA_ID)
+    provider = CachedFmsProvider(
+        out / "cache",
+        PRODUCTION_FORMULA_ID,
+        start=pd.Timestamp(args.start),
+        end=pd.Timestamp(args.end),
+        data_dir="data",
+        master_list=master,
+        fx_usdkrw=fx[0],
+        fx_jpykrw=fx[1],
+        fx_hkdkrw=fx[2],
+        n_workers=args.workers,
+    )
     t0 = time.perf_counter()
     replay = run_bt(args.start, args.end, storage, master, fx, out / "replay_logs", provider=provider)
     t_replay = time.perf_counter() - t0

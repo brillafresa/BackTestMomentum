@@ -146,15 +146,15 @@ def test_strong_candidate_enters_even_with_fullish_strong_book():
     assert "STAR" in buy_tickers
 
 
-def test_liquidating_rescued_on_fms_ge_exit_even_hold_band():
-    """LIQUIDATING with FMS≥1.5 (hold-band) → ACCUM, no BUY (not Top20-gated)."""
-    scores = {"LIQ": 3.0, "NEW": 5.0, "WEAK": 1.0}
+def test_liquidating_hold_band_not_rescued_but_top20_ge45_readmits():
+    """v1.24.0: hold-band FMS=3.0 stays LIQUIDATING; Top20 & FMS>=4.5 readmits."""
+    scores = {"LIQ_HOLD": 3.0, "LIQ_STRONG": 5.0, "WEAK": 1.0}
     fms = _fms(scores)
     data_map = {t: _ohlcv(close=50.0) for t in scores}
     day = next(iter(data_map.values())).index[-1]
     positions = {
-        "LIQ": Position(
-            "LIQ",
+        "LIQ_HOLD": Position(
+            "LIQ_HOLD",
             shares=10,
             avg_price=40.0,
             total_invested=400.0,
@@ -163,16 +163,29 @@ def test_liquidating_rescued_on_fms_ge_exit_even_hold_band():
             liquidation_start_shares=10,
             liquidation_start_total_val=500_000.0,
             liquidation_reason=LIQ_REASON_TREND_EXIT,
-        )
+        ),
+        "LIQ_STRONG": Position(
+            "LIQ_STRONG",
+            shares=10,
+            avg_price=40.0,
+            total_invested=400.0,
+            highest_3d_median=40.0,
+            status=PositionStatus.LIQUIDATING,
+            liquidation_start_shares=10,
+            liquidation_start_total_val=500_000.0,
+            liquidation_reason=LIQ_REASON_TREND_EXIT,
+        ),
     }
     engine = StrategyEngine(
         max_positions=100, entry_gate=EntryGateConfig(gate_id=GATE_NONE)
     )
     orders = engine.get_orders(day, positions, fms, data_map, cash_balance=1e12)
-    assert positions["LIQ"].status == PositionStatus.ACCUMULATING
-    assert not any(
-        o.signal_type == SignalType.BUY and o.ticker == "LIQ" for o in orders
-    )
+    assert positions["LIQ_HOLD"].status == PositionStatus.LIQUIDATING
+    assert any(o.signal_type == SignalType.SELL and o.ticker == "LIQ_HOLD" for o in orders)
+    assert not any(o.signal_type == SignalType.BUY and o.ticker == "LIQ_HOLD" for o in orders)
+    assert positions["LIQ_STRONG"].status == PositionStatus.ACCUMULATING
+    assert any(o.signal_type == SignalType.BUY and o.ticker == "LIQ_STRONG" for o in orders)
+    assert not any(o.signal_type == SignalType.SELL and o.ticker == "LIQ_STRONG" for o in orders)
 
 
 def test_non_tradeable_blocked_even_with_top_fms():

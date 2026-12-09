@@ -1,21 +1,22 @@
-# 금융 모멘텀 전략 (일일 적립식 모델) — N2 / v1.22.0
+# 금융 모멘텀 전략 (일일 적립식 모델) — N2 + OUT 통합 / v1.24.0
 
-이 문서는 **프로덕션 기본 전략(N2)** 의 규칙과 상태전이를 기술합니다. Momentum 앱·엑셀 매크로 이식의 Single Source of Truth입니다. 앱 버전은 `src/metadata.py` (`APP_VERSION`)를 따릅니다.
+이 문서는 **프로덕션 기본 전략(N2 + Exp_A OUT 통합)** 의 규칙과 상태전이를 기술합니다. Momentum 앱·엑셀 매크로 이식의 Single Source of Truth입니다. 앱 버전은 `src/metadata.py` (`APP_VERSION`)를 따릅니다.
 
-## 0. 개요 및 v1.20.0 → N2 변경
+## 0. 개요 및 v1.20.0 → v1.24.0 변경
 
-FMS 수식은 **`alive_pullback_v5` 유지**. Step 3B–5 검증에서 엔진 규칙만 바꾼 **N2**(`900k/600k`, 슬롯 25, 종가 −12%→익일 시가 하드스탑)를 프로덕션 기본으로 승격했습니다.
+FMS 수식은 **`alive_pullback_v5` 유지**. Step 3B–5 검증에서 채택한 **N2**(`900k/600k`, 슬롯 25, 종가 −12%→익일 시가 하드스탑)에 더해, **v1.24.0(Exp_A)** 에서 1.5 턱걸이 Rescue를 폐지하고 OUT 축(`LIQUIDATING` + `WATCH`)을 단일 `readmit` 게이트로 통합했습니다.
 
-| 항목 | v1.20.0 | N2 (v1.22.0 기본) | 채택 근거 (요약) |
+| 항목 | v1.20.0 | v1.24.0 기본 (N2 + Exp_A) | 채택 근거 (요약) |
 |---|---|---|---|
 | 일일 적립 | 30만 / 20만 | **90만 / 60만** | 초기자본 3억 기준 0.3% / 0.2%; Full·OOS에서 자본 효율↑ |
 | ACCUM 슬롯 | 100 | **25** | 포화 시 강제순환으로 상위 FMS 집중 |
 | 하드스탑 −12% | 장중 Low 즉시 | **종가 확정 → 익일 시가** | 실전 체결 모델; Step 4.5 N2 Calmar 우위 |
 | 트레일 ±7% | 장중 Low 50% | **동일** | N2에서 변경하지 않음 |
 | 장중 HS 가드 −20% | 없음 | **없음** (opt-in만) | Step 5는 Full Calmar를 낮춤 → 미적용 |
+| OUT / Rescue | `trend_exit` FMS≥1.5 자동 Rescue | **1.5 Rescue 폐지 · 통합 `readmit`** | 2축 단순화; Full MDD 개선(−20.92%), YTD2026 CAGR/MDD 대폭 우위 |
 | FMS | `alive_pullback_v5` | **동일** | 수식 교체 없이 엔진만 개선 |
 
-Opt-in 파라미터(`accum_*`, `max_positions`, `hard_stop_mode`, `force_liq_on_cap`, `intraday_hard_stop_guard_pct`, `trailing_stop_mode` 등)는 랩·회귀용으로 유지됩니다.
+Opt-in 파라미터(`accum_*`, `max_positions`, `hard_stop_mode`, `force_liq_on_cap`, `unify_out_no_rescue`, `intraday_hard_stop_guard_pct`, `trailing_stop_mode` 등)는 랩·v1.20 골든 회귀용으로 유지됩니다.
 
 ---
 
@@ -51,36 +52,42 @@ Opt-in 파라미터(`accum_*`, `max_positions`, `hard_stop_mode`, `force_liq_on_
 
 ---
 
-## 3. 상태전이도 (코드 `get_orders` 순서)
+## 3. 상태전이도 (2축 IN/OUT 모델 · `get_orders` 순서)
 
-Day-T 평가 순서: **① 하드스탑 → ② 트레일링 → ③ Rescue → ④ 추세편출·§3.B 적립 → ⑤ Top-20 신규 → ⑥ force_liquidity(+슬롯 재충전) → ⑦ LIQ 분할매도 → ⑧ BUY 발행**.
+상태는 크게 **IN 축(`ACCUMULATING`: BUY / HOLD)** 과 **OUT 축(`WATCH` 미보유 + `LIQUIDATING`: SELL_TREND / SELL_FORCE)** 으로 나뉩니다. **1.5 턱걸이 Rescue는 폐지**되었으며, OUT 축 종목은 보유 여부와 무관하게 동일한 **Top-20 + FMS≥4.5 + Tradeable + 단가상한 + 빈 슬롯** 게이트로만 IN 축으로 진입(`신규` 또는 `readmit`)합니다.
+
+Day-T 평가 순서: **① 하드스탑 → ② 트레일링 → ③ 추세편출·§3.B 적립 → ④ Top-20 신규·`readmit` → ⑤ `force_liquidity`(+슬롯 재충전, 당일 추방 종목 `entry2` 차단) → ⑥ LIQ 분할매도 → ⑦ BUY 발행**.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> OUT
+    [*] --> WATCH
 
-    state "OUT 미보유" as OUT
-    state "ACCUM 적립\nFMS≥7.5→90만 / ≥4.5→60만" as ACCUM_BUY
-    state "ACCUM 관망\n1.5≤FMS<4.5 또는 !Tradeable\ntv=0 · 슬롯 점유" as ACCUM_HOLD
-    state "LIQ trend_exit\nFMS<1.5 · Rescue 가능" as LIQ_TREND
-    state "LIQ force_liquidity\n슬롯≥25 또는 현금부족\nRescue 불가" as LIQ_FORCE
+    state "IN 축 — ACCUMULATING" as IN_AXIS {
+        state "BUY (적립)\nFMS≥7.5→90만 / ≥4.5→60만" as ACCUM_BUY
+        state "HOLD (관망)\n1.5≤FMS<4.5 또는 !Tradeable\ntv=0 · 슬롯 점유" as ACCUM_HOLD
+        ACCUM_BUY --> ACCUM_HOLD: 밴드하락 / !Tradeable
+        ACCUM_HOLD --> ACCUM_BUY: FMS≥4.5+Tradeable
+    }
 
-    OUT --> ACCUM_BUY: Top20+Tradeable+tv>0+빈슬롯
-    ACCUM_BUY --> ACCUM_HOLD: 밴드하락 / !Tradeable
-    ACCUM_HOLD --> ACCUM_BUY: FMS≥4.5+Tradeable
+    state "OUT 축 — WATCH + LIQUIDATING (1.5 Rescue 없음)" as OUT_AXIS {
+        state "WATCH (미보유)" as WATCH
+        state "SELL_TREND (LIQ trend_exit)\nFMS<1.5 진입" as LIQ_TREND
+        state "SELL_FORCE (LIQ force_liquidity)\n슬롯≥25 또는 현금부족" as LIQ_FORCE
+        LIQ_TREND --> WATCH: 분할/전량 청산 또는 HS
+        LIQ_FORCE --> WATCH: 분할/전량 청산 또는 HS
+    }
+
+    WATCH --> ACCUM_BUY: Top20+FMS≥4.5+Tradeable+빈슬롯
+    LIQ_TREND --> ACCUM_BUY: readmit (Top20+FMS≥4.5+Tradeable+빈슬롯)
+    LIQ_FORCE --> ACCUM_BUY: 익일+ readmit (Top20+FMS≥4.5+Tradeable+빈슬롯)
+
     ACCUM_BUY --> LIQ_TREND: FMS < 1.5
     ACCUM_HOLD --> LIQ_TREND: FMS < 1.5
     ACCUM_BUY --> LIQ_FORCE: force_liq Group1/2
     ACCUM_HOLD --> LIQ_FORCE: force_liq Group1/2
-    LIQ_TREND --> ACCUM_HOLD: Rescue FMS≥1.5
-    LIQ_TREND --> ACCUM_BUY: Rescue 후 FMS≥4.5+Tradeable
-    LIQ_TREND --> OUT: 분할/전량 청산
-    LIQ_FORCE --> OUT: 분할/전량 청산 (재편입은 OUT→신규만)
 
-    ACCUM_BUY --> OUT: HS Close-12pct next Open
-    ACCUM_HOLD --> OUT: HS Close-12pct next Open
-    LIQ_TREND --> OUT: HS Close-12pct next Open
-    LIQ_FORCE --> OUT: HS Close-12pct next Open
+    ACCUM_BUY --> WATCH: HS Close-12pct next Open
+    ACCUM_HOLD --> WATCH: HS Close-12pct next Open
 
     ACCUM_BUY --> ACCUM_BUY: Trail +7/-7 50pct
     ACCUM_HOLD --> ACCUM_HOLD: Trail +7/-7 50pct
@@ -90,8 +97,8 @@ stateDiagram-v2
 
 **전 상태 공통 이벤트**
 
-1. **트레일링 (±7%, 장중)**: 전일 MED3 ≥ 평단×1.07 이면 감시; Low ≤ HWM×0.93 이면 **당일 즉시 50%** 매도 후 HWM을 당일 기준 MED3로 리셋. 상태(ACCUM/LIQ)는 유지(1주 전량이면 OUT).
-2. **하드스탑 (최우선, 종가 −12%)**: Close ≤ 평단×0.88 → 당일 추가 매수 차단, **다음 영업일 시가 전량 청산** → OUT. (`LIQUIDATING` 중에도 동일 적용.)
+1. **트레일링 (±7%, 장중)**: 전일 MED3 ≥ 평단×1.07 이면 감시; Low ≤ HWM×0.93 이면 **당일 즉시 50%** 매도 후 HWM을 당일 기준 MED3로 리셋. 상태(ACCUM/LIQ)는 유지(1주 전량이면 WATCH).
+2. **하드스탑 (최우선, 종가 −12%)**: Close ≤ 평단×0.88 → 당일 추가 매수 차단, **다음 영업일 시가 전량 청산** → WATCH. (`LIQUIDATING` 중에도 동일 적용.)
 
 ---
 
@@ -101,13 +108,15 @@ stateDiagram-v2
 
 | 개념 | 규칙 |
 |---|---|
-| **ACCUM 슬롯** | 최대 **25**. `ACCUMULATING`만 점유. `LIQUIDATING`·당일 전량 청산(하드/풀트레일)은 슬롯에서 제외 → 같은 날 신규 편입 가능. |
+| **ACCUM 슬롯** | 최대 **25**. `ACCUMULATING`만 점유. `LIQUIDATING`·당일 전량 청산(하드/풀트레일)은 슬롯에서 제외 → 같은 날 신규/`readmit` 가능. |
 | **전체 보유 수** | ACCUM + LIQ 합. 슬롯 한도와 다름. |
 | **force_liq_on_cap** | 기본 **True**: 슬롯 포화 **또는** 현금 부족 시 Priority-3. |
 
-### B. 매수 (신규 · 적립)
+### B. 매수 (신규 · `readmit` · 적립)
 
-*   **신규**: 미보유 · Top20(결합 FMS) · `Tradeable` · tv>0(FMS≥4.5) · 빈 ACCUM 슬롯.
+*   **신규 / `readmit` (통합 게이트)**: `WATCH`(미보유) 또는 `LIQUIDATING`(보유 중) · Top20(결합 FMS) · `Tradeable` · tv>0(FMS≥4.5) · 단가상한(+90k 캡) · 빈 ACCUM 슬롯.
+    *   `LIQUIDATING` 종목이 `readmit`되면 즉시 `ACCUMULATING`으로 복귀, 당일 분할매도 및 대기 중이던 익일 시가 LIQ 매도를 취소하고, 당일 `potential_buys`에 편입되어 §4.B 적립 매수를 수행.
+    *   단, **당일 `force_liquidity`로 추방된 종목(`displaced_today`)은 같은 날 `entry2` 재편입이 차단**됨(익일부터 동일 `readmit` 가능).
 *   **일일 적립** (`Tradeable` 필요):
     *   FMS ≥ 7.5 → **900,000 KRW**
     *   4.5 ≤ FMS < 7.5 → **600,000 KRW**
@@ -130,14 +139,14 @@ stateDiagram-v2
 
 **우선순위 2 — 추세 편출 (`trend_exit`)**
 
-*   FMS < 1.5 → `LIQUIDATING`.
-*   **Rescue**: `trend_exit`만, 당일 신규 전환 제외, FMS ≥ 1.5 → ACCUM 복구 후 §3.B 컷 적용.
+*   FMS < 1.5 → `LIQUIDATING` (`SELL_TREND`).
+*   **1.5 Rescue 폐지**: FMS가 1.5~4.5 구간으로 반등해도 자동 복구되지 않고 분할매도를 계속 진행. 복귀는 §4.B 통합 `readmit` 게이트(Top20 + FMS≥4.5 + Tradeable + 빈 슬롯)만 허용.
 
 **우선순위 3 — 강제 순환 (`force_liquidity`)**
 
 *   현금 부족 **또는** ACCUM 슬롯 ≥ 25 (`force_liq_on_cap`).
-*   Group1(종가 < EMA mid) → Group2(FMS 하위 50%·소액 우선), 하루 최대 10종.
-*   **Rescue 불가** (슬롯/현금 핑퐁 방지). 전량 0주 후 삭제 → 재진입은 **미보유 Top20 경로만**.
+*   Group1(종가 < EMA mid) → Group2(FMS 하위 50%·소액 우선), 하루 최대 10종 → `LIQUIDATING` (`SELL_FORCE`).
+*   당일 추방 종목은 같은 날 `entry2` 재편입 차단(`displaced_today`). 익일부터는 `WATCH` / `SELL_TREND`와 동일하게 통합 `readmit` 가능.
 
 ### D. 분할매도 (`LIQUIDATING`)
 

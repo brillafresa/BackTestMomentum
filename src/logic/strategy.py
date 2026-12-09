@@ -10,13 +10,19 @@ from src.logic.tradeable import is_tradeable_in_frame
 
 
 class PositionStatus(Enum):
+    # 2-axis state model (v1.24.0):
+    #   IN  = ACCUMULATING (BUY if FMS>=4.5 & Tradeable, else HOLD)
+    #   OUT = LIQUIDATING (SELL_TREND / SELL_FORCE) + unheld (WATCH)
     ACCUMULATING = 1
     LIQUIDATING = 2
 
 
-# Why a position entered LIQUIDATING (Rescue only for Priority-2 trend exit).
+# Why a position entered LIQUIDATING (OUT axis: SELL_TREND / SELL_FORCE).
 LIQ_REASON_TREND_EXIT = "trend_exit"
 LIQ_REASON_FORCE_LIQUIDITY = "force_liquidity"
+
+# Day-scoped transition tag when LIQUIDATING re-enters IN via Top-20 & FMS>=4.5.
+TRANSITION_READMIT = "readmit"
 
 
 @dataclass
@@ -42,8 +48,10 @@ class Position:
     liquidation_start_shares: int = 0
     liquidation_days_passed: int = 0
     newly_liquidating: bool = False
-    # ``trend_exit`` (P2) may Rescue on FMS>=1.5; ``force_liquidity`` (P3) never.
+    # ``trend_exit`` (P2) or ``force_liquidity`` (P3).
     liquidation_reason: str = ""
+    # Day-scoped tag for status_events (readmit); cleared after log.
+    transition_tag: str = ""
 
 class SignalType(Enum):
     BUY = 1
@@ -111,12 +119,17 @@ class StrategyEngine:
         trailing_intraday_guard_pct: Optional[float] = None,
         trail_activation_pct: Optional[float] = None,
         trail_drop_pct: Optional[float] = None,
+        unify_out_no_rescue: bool = True,
     ):
         self.max_positions = max_positions
         # None → production gate (gate_none as of v1.16.0); inject GATE_VOL_CAP for lab.
         self.entry_gate = (
             entry_gate if entry_gate is not None else EntryGateConfig.production()
         )
+        # v1.24.0 production default (True): OUT unified (LIQUIDATING + WATCH),
+        # no 1.5 Rescue; re-entry only via Top-20 & FMS>=4.5 readmit.
+        # Pass False only for legacy v1.20.0 golden reproduction.
+        self.unify_out_no_rescue = bool(unify_out_no_rescue)
         # Instance overrides (class constants stay production defaults).
         self.ACCUM_BUDGET_HIGH_FMS_KRW = (
             float(accum_high_krw)
@@ -171,7 +184,21 @@ class StrategyEngine:
             return None
         if "FMS" not in universe_fms.columns or ticker not in universe_fms.index:
             return None
-        fms_val = float(universe_fms.loc[ticker, "FMS"])
+        raw = universe_fms.loc[ticker, "FMS"]
+        # Duplicate index (e.g. cache chunk overlap / concat) → Series; take first finite.
+        if isinstance(raw, pd.Series):
+            for v in raw.tolist():
+                try:
+                    fms_val = float(v)
+                except (TypeError, ValueError):
+                    continue
+                if fms_val == fms_val:
+                    return fms_val
+            return None
+        try:
+            fms_val = float(raw)
+        except (TypeError, ValueError):
+            return None
         if fms_val != fms_val:  # NaN
             return None
         return fms_val
@@ -197,6 +224,16 @@ class StrategyEngine:
             return False
         return fms_val >= self.FMS_CUT_EXIT
 
+    def _clear_liq_to_accum(self, p: Position, *, tag: str = "") -> None:
+        """Flip LIQUIDATING → ACCUMULATING and clear installment state."""
+        p.status = PositionStatus.ACCUMULATING
+        p.liquidation_days_passed = 0
+        p.newly_liquidating = False
+        p.liquidation_start_shares = 0
+        p.liquidation_start_total_val = 0.0
+        p.liquidation_reason = ""
+        p.transition_tag = tag
+
     def _rescue_liquidating_above_exit(
         self,
         positions: Dict[str, Position],
@@ -209,7 +246,10 @@ class StrategyEngine:
         (→ ACCUMULATING). Priority-3 force_liquidity never auto-rescues.
         Not Top20 / slot / vol gated. Same-day newly_liquidating excluded.
         Subsequent §3.B absolute cuts decide 0 / mid-tier / high-tier buys.
+        Disabled when ``unify_out_no_rescue`` (re-entry only via Top20 admit).
         """
+        if self.unify_out_no_rescue:
+            return
         closed = set(positions_to_close_intraday)
         for ticker, p in positions.items():
             if p.status != PositionStatus.LIQUIDATING:
@@ -222,12 +262,7 @@ class StrategyEngine:
                 continue
             if not self.meets_rescue_gate(ticker, universe_fms):
                 continue
-            p.status = PositionStatus.ACCUMULATING
-            p.liquidation_days_passed = 0
-            p.newly_liquidating = False
-            p.liquidation_start_shares = 0
-            p.liquidation_start_total_val = 0.0
-            p.liquidation_reason = ""
+            self._clear_liq_to_accum(p, tag="")
 
     def prior_day_3d_median(
         self,
@@ -329,9 +364,8 @@ class StrategyEngine:
         - else → 0 (적립중단)
         """
         del accumulating_tickers  # absolute cuts; keep kwarg for callers
-        fms_val = float("nan")
-        if ticker in universe_fms.index and "FMS" in universe_fms.columns:
-            fms_val = float(universe_fms.loc[ticker, "FMS"])
+        got = self._finite_fms(ticker, universe_fms)
+        fms_val = float("nan") if got is None else float(got)
 
         if fms_val != fms_val:
             return 0.0
@@ -359,6 +393,65 @@ class StrategyEngine:
             ticker, shares * local_price, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
         )
 
+    def _candidate_top20_rank(
+        self,
+        cand: str,
+        cand_fms: float,
+        accum_set: set,
+        fms_col: pd.Series,
+    ) -> int:
+        combined_scores = []
+        for t in accum_set:
+            if t in fms_col.index:
+                combined_scores.append(float(fms_col.loc[t]))
+            else:
+                combined_scores.append(float("-inf"))
+        combined_scores.append(cand_fms)
+        combined_scores.sort(reverse=True)
+        rank = 1
+        for s in combined_scores:
+            if s > cand_fms:
+                rank += 1
+            else:
+                break
+        return rank
+
+    def _passes_new_entry_gates(
+        self,
+        cand: str,
+        cand_fms: float,
+        universe_fms: pd.DataFrame,
+        accum_set: set,
+        fms_col: pd.Series,
+        data_map: Dict[str, pd.DataFrame],
+        date: pd.Timestamp,
+        fx_usdkrw: Optional[pd.Series],
+        fx_jpykrw: Optional[pd.Series],
+        fx_hkdkrw: Optional[pd.Series],
+    ) -> Optional[float]:
+        """Return target_value if cand passes Top20/Tradeable/gate/budget/cap, else None."""
+        if self._candidate_top20_rank(cand, cand_fms, accum_set, fms_col) > self.NEW_ENTRY_RANK_LIMIT:
+            return None
+        if not is_tradeable_in_frame(universe_fms, cand):
+            return None
+        if self.entry_gate.gate_id != GATE_NONE:
+            row = {}
+            if cand in universe_fms.index:
+                row = universe_fms.loc[cand].to_dict()
+            if not passes_entry_gate(
+                row, self.entry_gate.gate_id, self.entry_gate.params
+            ):
+                return None
+        tv = self._get_target_value(cand, universe_fms, accum_set)
+        if tv <= 0:
+            return None
+        df = data_map.get(cand)
+        if df is not None and not self._within_buy_price_cap(
+            cand, df, tv, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
+        ):
+            return None
+        return tv
+
     def _append_new_entries(
         self,
         universe_fms: pd.DataFrame,
@@ -373,14 +466,14 @@ class StrategyEngine:
         fx_usdkrw: Optional[pd.Series],
         fx_jpykrw: Optional[pd.Series],
         fx_hkdkrw: Optional[pd.Series],
+        potential_buys: Optional[List[str]] = None,
+        displaced_today: Optional[set] = None,
     ) -> float:
         """
-        Admit unheld names in FMS order when the candidate ranks within
-        NEW_ENTRY_RANK_LIMIT among (current ACCUMULATING + same-day admits +
-        candidate), is Tradeable, passes the entry gate, has positive buy
-        budget (FMS >= FMS_CUT_ACCUM_MID), and passes the +90k price cap.
-        Limited by remaining_spots. LIQUIDATING stop-sells are handled by
-        ``_rescue_liquidating_above_exit`` (FMS >= 1.5), not this path.
+        Admit unheld names (and, when ``unify_out_no_rescue``, LIQUIDATING
+        readmits) in FMS order under Top20 / Tradeable / gate / budget / cap.
+        LIQ readmits go to ``potential_buys`` (same-day ACCUM buy), not ``new_buys``.
+        ``displaced_today`` tickers are excluded (same-day re-entry ban).
         """
         if remaining_spots <= 0 or len(universe_fms) == 0:
             return buy_capital_needed
@@ -388,9 +481,8 @@ class StrategyEngine:
             return buy_capital_needed
 
         fms_col = universe_fms["FMS"]
-        # Working set of tickers treated as ACCUMULATING for combined ranking
-        # (include prior same-day admits; exclude intraday hard-stopped names).
         closed = set(positions_to_close_intraday)
+        ban = set(displaced_today or ())
         accum_set = {
             t
             for t, p in positions.items()
@@ -403,59 +495,50 @@ class StrategyEngine:
                 break
             if cand in blocked_from_buy or cand in positions_to_close_intraday:
                 continue
+            if cand in ban:
+                continue
             if cand in accum_set or cand in new_buys:
                 continue
-            # Held names (ACCUM or LIQUIDATING) are not new-entry admits.
+
+            is_liq_readmit = False
             if cand in positions:
-                continue
+                held = positions[cand]
+                if (
+                    self.unify_out_no_rescue
+                    and held.status == PositionStatus.LIQUIDATING
+                ):
+                    is_liq_readmit = True
+                else:
+                    continue
 
             if cand not in fms_col.index:
                 continue
             cand_fms = float(fms_col.loc[cand])
-
-            # Rank cand within accum_set ∪ {cand} by FMS (desc)
-            combined_scores = []
-            for t in accum_set:
-                if t in fms_col.index:
-                    combined_scores.append(float(fms_col.loc[t]))
-                else:
-                    combined_scores.append(float("-inf"))
-            combined_scores.append(cand_fms)
-            combined_scores.sort(reverse=True)
-            # ties: worst (highest) rank among equals — use 1-based position of cand
-            rank = 1
-            for s in combined_scores:
-                if s > cand_fms:
-                    rank += 1
-                else:
-                    break
-            if rank > self.NEW_ENTRY_RANK_LIMIT:
+            if cand_fms != cand_fms:
                 continue
 
-            # Momentum v5.1.0: new admits require Tradeable == True.
-            if not is_tradeable_in_frame(universe_fms, cand):
+            tv = self._passes_new_entry_gates(
+                cand,
+                cand_fms,
+                universe_fms,
+                accum_set,
+                fms_col,
+                data_map,
+                date,
+                fx_usdkrw,
+                fx_jpykrw,
+                fx_hkdkrw,
+            )
+            if tv is None:
                 continue
 
-            # Entry survival gate (Score B): after Top20, before price-cap.
-            if self.entry_gate.gate_id != GATE_NONE:
-                row = {}
-                if cand in universe_fms.index:
-                    row = universe_fms.loc[cand].to_dict()
-                if not passes_entry_gate(
-                    row, self.entry_gate.gate_id, self.entry_gate.params
-                ):
-                    continue
+            if is_liq_readmit:
+                self._clear_liq_to_accum(positions[cand], tag=TRANSITION_READMIT)
+                if potential_buys is not None and cand not in potential_buys:
+                    potential_buys.append(cand)
+            else:
+                new_buys.append(cand)
 
-            tv = self._get_target_value(cand, universe_fms, accum_set)
-            if tv <= 0:
-                continue
-            df = data_map.get(cand)
-            if df is not None and not self._within_buy_price_cap(
-                cand, df, tv, date, fx_usdkrw, fx_jpykrw, fx_hkdkrw
-            ):
-                continue
-
-            new_buys.append(cand)
             buy_capital_needed += tv
             accum_set.add(cand)
             remaining_spots -= 1
@@ -476,8 +559,12 @@ class StrategyEngine:
 
         positions_to_close_intraday: List[str] = []
         blocked_from_buy: set = set()
+        displaced_today: set = set()
         intraday_proceeds_krw = 0.0
-        
+
+        for p in list(positions.values()):
+            p.transition_tag = ""
+
         for p in list(positions.values()):
             df = data_map.get(p.ticker)
             if df is None or df.empty:
@@ -688,6 +775,8 @@ class StrategyEngine:
             fx_usdkrw,
             fx_jpykrw,
             fx_hkdkrw,
+            potential_buys=potential_buys,
+            displaced_today=displaced_today,
         )
         accumulating_count = self._accumulating_slot_count(
             positions, new_buys, positions_to_close_intraday
@@ -728,7 +817,7 @@ class StrategyEngine:
         is_short_cash = current_projected_cash < buy_capital_needed
         is_full = accumulating_count >= self.max_positions
 
-        # Run when cash-short, or full when force_liq_on_cap (default True = v1.20.0).
+        # Run when cash-short, or full when force_liq_on_cap (default True).
         # force_liq_on_cap=False: slot-full only blocks new entries via remaining_spots.
         if is_short_cash or (is_full and self.force_liq_on_cap):
             # Group 1 / cand_info: ALL ACCUM (doc §3.C), not only potential_buys
@@ -750,9 +839,8 @@ class StrategyEngine:
                 else:
                     r1m = (close / df["Close"].iloc[0]) - 1.0
 
-                fms_val = float("nan")
-                if ticker in universe_fms.index:
-                    fms_val = float(universe_fms.loc[ticker, "FMS"])
+                got = self._finite_fms(ticker, universe_fms)
+                fms_val = float("nan") if got is None else float(got)
                 tradeable = is_tradeable_in_frame(universe_fms, ticker)
 
                 cand_info.append(
@@ -783,6 +871,7 @@ class StrategyEngine:
                 )
                 p.liquidation_start_shares = p.shares
                 p.liquidation_days_passed = 0
+                displaced_today.add(tick)
 
                 if tick in potential_buys:
                     potential_buys.remove(tick)
@@ -852,10 +941,9 @@ class StrategyEngine:
                 }
                 cohort_vals: List[float] = []
                 for t in accum_g2:
-                    if t in universe_fms.index:
-                        v = float(universe_fms.loc[t, "FMS"])
-                        if v == v:
-                            cohort_vals.append(v)
+                    v = self._finite_fms(t, universe_fms)
+                    if v is not None:
+                        cohort_vals.append(v)
                 cohort_median = (
                     float(np.median(cohort_vals)) if cohort_vals else float("-inf")
                 )
@@ -866,9 +954,8 @@ class StrategyEngine:
                     df = data_map.get(t)
                     if df is None or len(df) == 0:
                         continue
-                    fms_val = float("nan")
-                    if t in universe_fms.index:
-                        fms_val = float(universe_fms.loc[t, "FMS"])
+                    got = self._finite_fms(t, universe_fms)
+                    fms_val = float("nan") if got is None else float(got)
                     if fms_val != fms_val or fms_val >= cohort_median:
                         continue
                     close = float(df["Close"].iloc[-1])
@@ -889,6 +976,7 @@ class StrategyEngine:
                     _force_liquidate(c)
 
             # Same-day slot replace: refill new entries into freed spots
+            # (exclude same-day displacement / force_liquidity tickers).
             accumulating_count = self._accumulating_slot_count(
                 positions, new_buys, positions_to_close_intraday
             )
@@ -906,6 +994,8 @@ class StrategyEngine:
                 fx_usdkrw,
                 fx_jpykrw,
                 fx_hkdkrw,
+                potential_buys=potential_buys,
+                displaced_today=displaced_today,
             )
 
         # Generate Final Orders
@@ -974,9 +1064,8 @@ class StrategyEngine:
             # (fill path used to treat 0 as +90k → 1-share buys under 90k KRW).
             if tv <= 0:
                 continue
-            fms_val = float("-inf")
-            if len(universe_fms) > 0 and ticker in universe_fms.index:
-                fms_val = float(universe_fms.loc[ticker, "FMS"])
+            got = self._finite_fms(ticker, universe_fms)
+            fms_val = float("-inf") if got is None else float(got)
 
             buy_orders_temp.append(
                 (

@@ -2,7 +2,8 @@
 Harness: Priority-2 trend exit cut (v1.20.0 baseline: FMS < 1.5).
 
 - Exit (ACCUMULATING -> LIQUIDATING) only when finite FMS < 1.5 (exclusive).
-- Rescue (LIQUIDATING -> ACCUMULATING, trend_exit only) when FMS >= 1.5.
+- Legacy rescue helper ``meets_rescue_gate`` (FMS >= 1.5) kept for v1.20 golden replay
+  (v1.24.0 disables automatic 1.5 Rescue in production via ``unify_out_no_rescue=True``).
 - Budget cuts 7.5 / 4.5 unchanged. Hold band is 1.5 <= FMS < 4.5.
 - v1.17.0–v1.19.0 used 0.75; the 0.75 <= FMS < 1.5 band now exits again
   (v1.15.x baseline restored in v1.20.0).

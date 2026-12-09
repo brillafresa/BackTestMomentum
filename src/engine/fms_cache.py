@@ -191,6 +191,7 @@ def build_fms_cache(
     sha = _master_list_sha(master_list)
 
     mpath = out_dir / MANIFEST_NAME
+    prev: Optional[Dict[str, object]] = None
     if mpath.exists():
         prev = json.loads(mpath.read_text(encoding="utf-8"))
         if prev.get("master_list_sha") != sha or prev.get("formula_ids") != fids:
@@ -251,10 +252,25 @@ def build_fms_cache(
             if failed:
                 raise RuntimeError(f"fms_cache had {len(failed)} failed chunks: {failed[:5]}")
 
+    # Union coverage with any prior manifest so extend/resume does not shrink start/end.
+    cov_start = pd.Timestamp(dates[0]) if dates else None
+    cov_end = pd.Timestamp(dates[-1]) if dates else None
+    if prev:
+        if prev.get("start"):
+            ps = pd.Timestamp(str(prev["start"]))
+            cov_start = ps if cov_start is None else min(ps, cov_start)
+        if prev.get("end"):
+            pe = pd.Timestamp(str(prev["end"]))
+            cov_end = pe if cov_end is None else max(pe, cov_end)
+    n_cov = (
+        len(pd.bdate_range(cov_start, cov_end))
+        if cov_start is not None and cov_end is not None
+        else 0
+    )
     manifest = {
-        "start": f"{dates[0]:%Y-%m-%d}" if dates else None,
-        "end": f"{dates[-1]:%Y-%m-%d}" if dates else None,
-        "n_dates": len(dates),
+        "start": f"{cov_start:%Y-%m-%d}" if cov_start is not None else None,
+        "end": f"{cov_end:%Y-%m-%d}" if cov_end is not None else None,
+        "n_dates": n_cov,
         "formula_ids": fids,
         "master_list_size": len(master_list),
         "master_list_sha": sha,
@@ -268,6 +284,75 @@ def build_fms_cache(
     }
     mpath.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest
+
+
+def ensure_fms_cache_coverage(
+    out_dir: Path,
+    *,
+    data_dir: str,
+    master_list: Sequence[str],
+    start: pd.Timestamp,
+    end: pd.Timestamp,
+    formula_ids: Optional[Sequence[str]] = None,
+    fx_usdkrw: Optional[pd.Series] = None,
+    fx_jpykrw: Optional[pd.Series] = None,
+    fx_hkdkrw: Optional[pd.Series] = None,
+    n_workers: int = 1,
+    chunk_days: Optional[int] = None,
+    universe_sim_factory=None,
+) -> Dict[str, object]:
+    """Build any missing chunks so ``out_dir`` covers business days ``start..end``.
+
+    Reuses existing chunks (resume). Formula ids default to the on-disk manifest
+    (or ``[alive_pullback_v5]`` when creating a new cache).
+    """
+    from src.logic.fms_features import PRODUCTION_FORMULA_ID
+
+    out_dir = Path(out_dir)
+    mpath = out_dir / MANIFEST_NAME
+    manifest = None
+    if mpath.exists():
+        manifest = json.loads(mpath.read_text(encoding="utf-8"))
+
+    if formula_ids is not None:
+        fids = list(formula_ids)
+    elif manifest is not None:
+        fids = list(manifest["formula_ids"])
+    else:
+        fids = [PRODUCTION_FORMULA_ID]
+    cd = (
+        int(chunk_days)
+        if chunk_days is not None
+        else int(manifest.get("chunk_days", 20) if manifest is not None else 20)
+    )
+    # Pin chunk grid to existing cache origin (or requested start). Sub-window
+    # ensures (e.g. YTD) must not re-slice from a later start or file names diverge
+    # and every chunk looks "missing" despite date coverage already on disk.
+    req_start = pd.Timestamp(start).normalize()
+    req_end = pd.Timestamp(end).normalize()
+    grid_start = req_start
+    if manifest is not None and manifest.get("start"):
+        grid_start = min(pd.Timestamp(str(manifest["start"])).normalize(), req_start)
+    if grid_start < req_start:
+        logger.info(
+            "fms_cache ensure: align chunk grid from origin %s (request start was %s)",
+            grid_start.date(),
+            req_start.date(),
+        )
+    return build_fms_cache(
+        data_dir=data_dir,
+        master_list=master_list,
+        start=grid_start,
+        end=req_end,
+        formula_ids=fids,
+        out_dir=out_dir,
+        fx_usdkrw=fx_usdkrw,
+        fx_jpykrw=fx_jpykrw,
+        fx_hkdkrw=fx_hkdkrw,
+        n_workers=n_workers,
+        chunk_days=cd,
+        universe_sim_factory=universe_sim_factory,
+    )
 
 
 def _read_chunks(paths: Iterable[Path], start: Optional[pd.Timestamp], end: Optional[pd.Timestamp]) -> pd.DataFrame:
@@ -290,7 +375,13 @@ def _read_chunks(paths: Iterable[Path], start: Optional[pd.Timestamp], end: Opti
 
 
 class CachedFmsProvider:
-    """Replay cached universe + FMS for one formula inside ``Backtester(fms_provider=...)``."""
+    """Replay cached universe + FMS for one formula inside ``Backtester(fms_provider=...)``.
+
+    When ``data_dir`` + ``master_list`` are provided (default expectation for lab
+    runners), missing coverage for ``start..end`` is built via
+    ``ensure_fms_cache_coverage`` before load, and mid-run date misses auto-extend
+    the on-disk cache then merge into memory — never raise solely for a gap.
+    """
 
     def __init__(
         self,
@@ -299,39 +390,155 @@ class CachedFmsProvider:
         *,
         start: Optional[pd.Timestamp] = None,
         end: Optional[pd.Timestamp] = None,
+        data_dir: Optional[str] = None,
+        master_list: Optional[Sequence[str]] = None,
+        fx_usdkrw: Optional[pd.Series] = None,
+        fx_jpykrw: Optional[pd.Series] = None,
+        fx_hkdkrw: Optional[pd.Series] = None,
+        n_workers: int = 1,
+        chunk_days: Optional[int] = None,
+        auto_build: bool = True,
     ):
         self.cache_dir = Path(cache_dir)
-        manifest = json.loads((self.cache_dir / MANIFEST_NAME).read_text(encoding="utf-8"))
-        if formula_id not in manifest["formula_ids"]:
-            raise ValueError(f"formula {formula_id!r} not in cache {manifest['formula_ids']}")
         self.formula_id = formula_id
-        self.manifest = manifest
-        s = pd.Timestamp(start) if start is not None else None
-        e = pd.Timestamp(end) if end is not None else None
+        self._want_start = (
+            pd.Timestamp(start).normalize() if start is not None else None
+        )
+        self._want_end = pd.Timestamp(end).normalize() if end is not None else None
+        self._data_dir = data_dir
+        self._master_list = list(master_list) if master_list is not None else None
+        self._fx_usdkrw = fx_usdkrw
+        self._fx_jpykrw = fx_jpykrw
+        self._fx_hkdkrw = fx_hkdkrw
+        self._n_workers = int(n_workers)
+        self._chunk_days = (
+            int(chunk_days) if chunk_days is not None else None
+        )
+        self._auto_build = bool(auto_build) and self._can_auto_build()
+        self.fallback_calls = 0
+        self.extend_builds = 0
 
-        self._dates = set()
-        for jp in (self.cache_dir / CHUNKS_DIR).glob("chunk_*.json"):
-            for d in json.loads(jp.read_text(encoding="utf-8"))["dates"]:
-                ts = pd.Timestamp(d)
-                if (s is None or ts >= s) and (e is None or ts <= e):
-                    self._dates.add(ts)
+        if self._auto_build and self._want_start is not None and self._want_end is not None:
+            self._ensure_range(self._want_start, self._want_end)
+
+        self._load_window(self._want_start, self._want_end)
+
+    def _can_auto_build(self) -> bool:
+        return bool(self._data_dir) and bool(self._master_list)
+
+    def _ensure_range(self, start: pd.Timestamp, end: pd.Timestamp) -> None:
+        logger.info(
+            "fms_cache ensure coverage %s → %s under %s",
+            pd.Timestamp(start).date(),
+            pd.Timestamp(end).date(),
+            self.cache_dir,
+        )
+        ensure_fms_cache_coverage(
+            self.cache_dir,
+            data_dir=str(self._data_dir),
+            master_list=list(self._master_list or []),
+            start=pd.Timestamp(start),
+            end=pd.Timestamp(end),
+            fx_usdkrw=self._fx_usdkrw,
+            fx_jpykrw=self._fx_jpykrw,
+            fx_hkdkrw=self._fx_hkdkrw,
+            n_workers=self._n_workers,
+            chunk_days=self._chunk_days,
+        )
+        self.extend_builds += 1
+
+    def _load_window(
+        self,
+        start: Optional[pd.Timestamp],
+        end: Optional[pd.Timestamp],
+    ) -> None:
+        mpath = self.cache_dir / MANIFEST_NAME
+        if not mpath.exists():
+            raise FileNotFoundError(
+                f"FMS cache manifest missing at {mpath}; pass data_dir+master_list "
+                "so CachedFmsProvider can auto-build, or run build_fms_cache first"
+            )
+        manifest = json.loads(mpath.read_text(encoding="utf-8"))
+        if self.formula_id not in manifest["formula_ids"]:
+            raise ValueError(
+                f"formula {self.formula_id!r} not in cache {manifest['formula_ids']}"
+            )
+        self.manifest = manifest
+        s = pd.Timestamp(start).normalize() if start is not None else None
+        e = pd.Timestamp(end).normalize() if end is not None else None
+
+        self._dates: set = set()
+        chunks_dir = self.cache_dir / CHUNKS_DIR
+        if chunks_dir.exists():
+            for jp in chunks_dir.glob("chunk_*.json"):
+                for d in json.loads(jp.read_text(encoding="utf-8"))["dates"]:
+                    ts = pd.Timestamp(d).normalize()
+                    if (s is None or ts >= s) and (e is None or ts <= e):
+                        self._dates.add(ts)
 
         uni = _read_chunks((self.cache_dir / UNIVERSE_DIR).glob("chunk_*.parquet"), s, e)
-        self._universe: Dict[pd.Timestamp, List[str]] = (
-            {d: g["ticker"].tolist() for d, g in uni.groupby("date", sort=False)} if len(uni) else {}
+        self._universe: Dict[pd.Timestamp, List[str]] = {}
+        if len(uni):
+            for d, g in uni.groupby("date", sort=False):
+                self._universe[pd.Timestamp(d).normalize()] = g["ticker"].tolist()
+        rows = _read_chunks(
+            (self.cache_dir / _safe_dir(self.formula_id)).glob("chunk_*.parquet"), s, e
         )
-        rows = _read_chunks((self.cache_dir / _safe_dir(formula_id)).glob("chunk_*.parquet"), s, e)
         self._frames: Dict[pd.Timestamp, pd.DataFrame] = {}
         if len(rows):
             rows["Tradeable"] = rows["Tradeable"].astype(bool)
             for d, g in rows.groupby("date", sort=False):
-                self._frames[d] = g.set_index("ticker")[list(FRAME_COLUMNS)]
-        self.fallback_calls = 0
+                frame = g.drop_duplicates(subset=["ticker"], keep="last").set_index(
+                    "ticker"
+                )[list(FRAME_COLUMNS)]
+                self._frames[pd.Timestamp(d).normalize()] = frame
+
+    def _merge_window(self, start: pd.Timestamp, end: pd.Timestamp) -> None:
+        """Reload ``start..end`` from disk into the in-memory maps (after ensure)."""
+        s, e = pd.Timestamp(start).normalize(), pd.Timestamp(end).normalize()
+        for jp in (self.cache_dir / CHUNKS_DIR).glob("chunk_*.json"):
+            for d in json.loads(jp.read_text(encoding="utf-8"))["dates"]:
+                ts = pd.Timestamp(d).normalize()
+                if s <= ts <= e:
+                    self._dates.add(ts)
+        uni = _read_chunks((self.cache_dir / UNIVERSE_DIR).glob("chunk_*.parquet"), s, e)
+        if len(uni):
+            for d, g in uni.groupby("date", sort=False):
+                self._universe[pd.Timestamp(d).normalize()] = g["ticker"].tolist()
+        rows = _read_chunks(
+            (self.cache_dir / _safe_dir(self.formula_id)).glob("chunk_*.parquet"), s, e
+        )
+        if len(rows):
+            rows["Tradeable"] = rows["Tradeable"].astype(bool)
+            for d, g in rows.groupby("date", sort=False):
+                frame = g.drop_duplicates(subset=["ticker"], keep="last").set_index(
+                    "ticker"
+                )[list(FRAME_COLUMNS)]
+                self._frames[pd.Timestamp(d).normalize()] = frame
+        mpath = self.cache_dir / MANIFEST_NAME
+        if mpath.exists():
+            self.manifest = json.loads(mpath.read_text(encoding="utf-8"))
 
     def _check(self, date: pd.Timestamp) -> pd.Timestamp:
-        ts = pd.Timestamp(date)
-        if ts not in self._dates:
+        ts = pd.Timestamp(date).normalize()
+        if ts in self._dates:
+            return ts
+        if not self._auto_build:
             raise KeyError(f"FMS cache miss for {ts.date()} ({self.cache_dir})")
+        end = self._want_end.normalize() if self._want_end is not None else ts
+        if end < ts:
+            end = ts
+        logger.warning(
+            "FMS cache miss for %s — auto-building through %s",
+            ts.date(),
+            end.date(),
+        )
+        self._ensure_range(ts, end)
+        self._merge_window(ts, end)
+        if ts not in self._dates:
+            raise KeyError(
+                f"FMS cache still missing {ts.date()} after auto-build ({self.cache_dir})"
+            )
         return ts
 
     def universe(self, date: pd.Timestamp) -> List[str]:
@@ -367,5 +574,7 @@ class CachedFmsProvider:
         if not parts:
             return pd.DataFrame()
         out = pd.concat(parts) if len(parts) > 1 else parts[0].copy()
+        if out.index.has_duplicates:
+            out = out[~out.index.duplicated(keep="last")]
         out["Tradeable"] = out["Tradeable"].astype(bool)
         return out.sort_values("FMS", ascending=False)

@@ -4,6 +4,28 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.24.0] - 2026-12-09
+
+Promote **Exp_A** (2-axis IN/OUT unification — 1.5 Rescue removed, `LIQUIDATING` readmit via Top-20 & FMS ≥ 4.5 & Tradeable & open slot; `force_liq_on_cap=True` kept) to production default. Rejected Exp_B (`replace_weakest_at_cap`) removed.
+
+### Changed
+- **OUT Unification / No 1.5 Rescue (`unify_out_no_rescue=True` default)**:
+  - Removed automatic `FMS >= 1.5` Rescue for `LIQUIDATING` positions (`trend_exit` and `force_liquidity` both stay on the OUT axis).
+  - `LIQUIDATING` positions can re-enter `ACCUMULATING` (`readmit`) only through the unified Top-20 & `FMS >= 4.5` & `Tradeable` & price-cap & open-slot gate, immediately cancelling same-day/pending liquidation sells and joining `potential_buys` for same-day installment buying.
+  - Tickers moved to `LIQUIDATING` by `force_liquidity` on Day T are blocked from same-day `entry2` readmit (`displaced_today`).
+  - `_fms_meta` records `unify_out_no_rescue: true` (propagated to `run_manifest.json` and `simulation_state.json`).
+  - Legacy `unify_out_no_rescue=False` opt-in retained only for `LEGACY_V120_*_KWARGS` golden reproduction.
+- **FMS Cache (`src/engine/fms_cache.py`)**:
+  - `ensure_fms_cache_coverage` auto-extends missing date ranges, inherits `chunk_days`, aligns chunk grid to on-disk manifest origin so sub-window ensures do not rebuild existing chunks, and deduplicates duplicate ticker indices.
+  - `_finite_fms` in `src/logic/strategy.py` safely handles duplicate-index `pd.Series`.
+- **Docs**: `STRATEGY_DESCRIPTION.md` updated to the 2-axis IN/OUT + `readmit` model.
+
+### Removed
+- Rejected `Exp_B` (`replace_weakest_at_cap`, `LIQ_REASON_DISPLACEMENT`, `TRANSITION_DISPLACEMENT`, displacement helpers) and temporary experiment script `scripts/exp_out_unified_replacement.py`.
+
+### Unchanged
+- Production FMS (`alive_pullback_v5`), N2 budgets (900k/600k), `max_positions=25`, `force_liq_on_cap=True`, hard stop (`daily_close_next_open`, −12%), trailing stop (±7% intraday Low), L&I policy mirror, and Momentum sync contract.
+
 ## [v1.23.0] - 2026-12-08
 
 Data-layer fix: local parquet is no longer treated as fresh merely because the file exists. Dashboard fixed-date UI can select through today; FMS / N2 strategy defaults unchanged.

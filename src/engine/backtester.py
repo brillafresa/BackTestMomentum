@@ -57,7 +57,8 @@ class Backtester:
                  trailing_intraday_guard_pct: Optional[float] = None,
                  trail_activation_pct: Optional[float] = None,
                  trail_drop_pct: Optional[float] = None,
-                 initial_snapshot_path: Optional[str] = None):
+                 initial_snapshot_path: Optional[str] = None,
+                 unify_out_no_rescue: Optional[bool] = None):
         
         start_ts = pd.Timestamp(start_date)
         end_ts = pd.Timestamp(end_date)
@@ -113,6 +114,8 @@ class Backtester:
         self.trailing_intraday_guard_pct = trailing_intraday_guard_pct
         self.trail_activation_pct = trail_activation_pct
         self.trail_drop_pct = trail_drop_pct
+        # v1.24.0 default True (OUT unified / no 1.5 rescue); None → StrategyEngine default.
+        self.unify_out_no_rescue = unify_out_no_rescue
         # One-shot portfolio inject (None → production INITIAL_SEED path).
         self.initial_snapshot_path = (
             str(initial_snapshot_path).strip() if initial_snapshot_path else None
@@ -165,6 +168,8 @@ class Backtester:
             strat_kwargs["trail_activation_pct"] = float(trail_activation_pct)
         if trail_drop_pct is not None:
             strat_kwargs["trail_drop_pct"] = float(trail_drop_pct)
+        if unify_out_no_rescue is not None:
+            strat_kwargs["unify_out_no_rescue"] = bool(unify_out_no_rescue)
         self.strategy = StrategyEngine(**strat_kwargs)
 
         self._fms_meta = {
@@ -188,6 +193,7 @@ class Backtester:
             "trailing_intraday_guard_pct": self.strategy.trailing_intraday_guard_pct,
             "trail_activation_pct": float(self.strategy.trail_activation_pct),
             "trail_drop_pct": float(self.strategy.trail_drop_pct),
+            "unify_out_no_rescue": bool(self.strategy.unify_out_no_rescue),
         }
         
         # Loader for master symbol list
@@ -463,7 +469,9 @@ class Backtester:
         date: pd.Timestamp,
         prev_status: Dict[str, PositionStatus],
     ) -> None:
-        """Log ACCUMULATING→LIQUIDATING (start) and LIQUIDATING→ACCUMULATING (Rescue)."""
+        """Log ACCUM→LIQ (liquidation_start) and LIQ→ACCUM (readmit / legacy rescue)."""
+        from src.logic.strategy import TRANSITION_READMIT
+
         for t, p in self.positions.items():
             before = prev_status.get(t)
             if before is None or before == p.status:
@@ -481,17 +489,26 @@ class Backtester:
                     f"reason={p.liquidation_reason or 'n/a'}"
                 )
             elif p.status == PositionStatus.ACCUMULATING:
+                is_readmit = p.transition_tag == TRANSITION_READMIT
+                event = "readmit" if is_readmit else "rescue"
                 self.status_events.append({
                     "date": date,
                     "ticker": t,
-                    "event": "rescue",
+                    "event": event,
                     "reason": None,
                     "shares": p.shares,
                 })
-                logger.info(
-                    f"[{date.date()}] Rescued {t} back to ACCUMULATING (FMS recovered): "
-                    f"{p.shares} shares"
-                )
+                if is_readmit:
+                    logger.info(
+                        f"[{date.date()}] Readmit {t} to ACCUMULATING (Top20): "
+                        f"{p.shares} shares"
+                    )
+                else:
+                    logger.info(
+                        f"[{date.date()}] Rescued {t} back to ACCUMULATING (FMS recovered): "
+                        f"{p.shares} shares"
+                    )
+            p.transition_tag = ""
 
     def _data_map_asof(self, date: pd.Timestamp, extra: Optional[set] = None) -> Dict[str, pd.DataFrame]:
         tickers = set(self.positions.keys())

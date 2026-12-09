@@ -22,6 +22,7 @@ LEGACY_V120_STRATEGY_KWARGS: Dict = {
     "accum_mid_krw": 200_000.0,
     "max_positions": 100,
     "hard_stop_mode": "intraday_low",
+    "unify_out_no_rescue": False,
 }
 
 LEGACY_V120_BACKTESTER_KWARGS: Dict = {
@@ -29,4 +30,5 @@ LEGACY_V120_BACKTESTER_KWARGS: Dict = {
     "accum_mid_krw": 200_000.0,
     "max_positions": 100,
     "hard_stop_mode": "intraday_low",
+    "unify_out_no_rescue": False,
 }

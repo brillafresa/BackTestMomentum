@@ -106,7 +106,17 @@ def run_one(period_name: str, formula_id: str, start: str, end: str, cache_dir: 
     fx = load_fx_for_fms()
     run_dir = Path(out_dir) / period_name / FORMULA_LABELS[formula_id]
     run_dir.mkdir(parents=True, exist_ok=True)
-    provider = CachedFmsProvider(Path(cache_dir), formula_id, start=pd.Timestamp(start), end=pd.Timestamp(end))
+    provider = CachedFmsProvider(
+        Path(cache_dir),
+        formula_id,
+        start=pd.Timestamp(start),
+        end=pd.Timestamp(end),
+        data_dir="data",
+        master_list=master,
+        fx_usdkrw=fx[0],
+        fx_jpykrw=fx[1],
+        fx_hkdkrw=fx[2],
+    )
     bt = Backtester(
         pd.Timestamp(start),
         pd.Timestamp(end),

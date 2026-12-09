@@ -30,6 +30,8 @@ def test_strategy_engine_n2_defaults():
     assert eng.trailing_intraday_guard_pct is None
     assert eng.TRAIL_ACTIVATION_MULT == pytest.approx(1.07)
     assert eng.TRAIL_TRIGGER_MULT == pytest.approx(0.93)
+    assert eng.unify_out_no_rescue is True
+    assert not hasattr(eng, "replace_weakest_at_cap")
 
 
 def test_backtester_fms_meta_mirrors_n2(tmp_path):
@@ -50,7 +52,9 @@ def test_backtester_fms_meta_mirrors_n2(tmp_path):
     assert bt._fms_meta["trailing_stop_mode"] == "intraday_low"
     assert bt._fms_meta["force_liq_on_cap"] is True
     assert bt._fms_meta["intraday_hard_stop_guard_pct"] is None
-    assert APP_VERSION == "v1.23.0"
+    assert bt._fms_meta["unify_out_no_rescue"] is True
+    assert "replace_weakest_at_cap" not in bt._fms_meta
+    assert APP_VERSION == "v1.24.0"
 
 
 def test_dashboard_run_command_has_no_strategy_overrides():
