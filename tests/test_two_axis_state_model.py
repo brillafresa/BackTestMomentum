@@ -300,8 +300,43 @@ def test_trailing_partial_keeps_slot_and_sets_in_hold_while_hard_stop_frees_slot
         {"TR.KS": df_tr},
         cash_balance=1e9,
     )
-    assert any("TRAILING_STOP" in o.reason and o.quantity == 5 for o in orders_tr)
+    trail_orders = [o for o in orders_tr if "TRAILING_STOP" in o.reason]
+    assert len(trail_orders) == 1
+    assert trail_orders[0].quantity == 5
+    assert trail_orders[0].execution_price == pytest.approx(120.0 * 0.93)
+    assert not any(
+        o.signal_type == SignalType.BUY and o.ticker == "TR.KS" for o in orders_tr
+    )
     assert (p_tr.slot, p_tr.action) == (SlotStatus.IN, ActionStatus.HOLD)
+
+    # 1b) Gap-down open below HWM*0.93 fills at day_open (min(Open, HWM*0.93))
+    df_gap = _ohlcv([100.0] * 5 + [120.0, 120.0, 120.0, 108.0])
+    day_gap = df_gap.index[-1]
+    df_gap.loc[day_gap, "Open"] = 105.0  # < 120 * 0.93 = 111.6
+    df_gap.loc[day_gap, "Low"] = 104.0
+    df_gap.loc[day_gap, "Close"] = 108.0
+    p_gap = Position(
+        "GAP.KS",
+        shares=10,
+        avg_price=100.0,
+        total_invested=1000.0,
+        highest_3d_median=120.0,
+        in_action=ActionStatus.BUY,
+    )
+    orders_gap = eng.get_orders(
+        day_gap,
+        {"GAP.KS": p_gap},
+        pd.DataFrame({"FMS": [8.0], "Tradeable": [True]}, index=["GAP.KS"]),
+        {"GAP.KS": df_gap},
+        cash_balance=1e9,
+    )
+    gap_trails = [o for o in orders_gap if "TRAILING_STOP" in o.reason]
+    assert len(gap_trails) == 1
+    assert gap_trails[0].execution_price == pytest.approx(105.0)
+    assert not any(
+        o.signal_type == SignalType.BUY and o.ticker == "GAP.KS" for o in orders_gap
+    )
+    assert (p_gap.slot, p_gap.action) == (SlotStatus.IN, ActionStatus.HOLD)
 
     # 2) Hard stop (-12% Close -> next Open) frees IN slot immediately for same-day new buy
     df_hs = _ohlcv([100.0] * 10 + [85.0])  # Close 85 <= 88
@@ -321,6 +356,151 @@ def test_trailing_partial_keeps_slot_and_sets_in_hold_while_hard_stop_frees_slot
     )
     assert any("HARD_STOP" in o.reason and o.execution_price is None for o in orders_hs)
     assert any(o.signal_type == SignalType.BUY and o.ticker == "NEW.KS" for o in orders_hs)
+
+
+def test_missing_fms_keeps_in_hold_without_trend_exit():
+    """IN positions with NaN, None, or absent FMS stay IN/HOLD (no SELL_TREND, no BUY)."""
+    eng = _engine()
+    df = _flat(60, 100_000.0)
+    day = df.index[-1]
+
+    p_nan = Position(
+        "NAN.KS",
+        shares=5,
+        avg_price=50_000.0,
+        total_invested=250_000.0,
+        in_action=ActionStatus.BUY,
+    )
+    p_none = Position(
+        "NONE.KS",
+        shares=5,
+        avg_price=50_000.0,
+        total_invested=250_000.0,
+        in_action=ActionStatus.BUY,
+    )
+    p_absent = Position(
+        "ABSENT.KS",
+        shares=5,
+        avg_price=50_000.0,
+        total_invested=250_000.0,
+        in_action=ActionStatus.BUY,
+    )
+    positions = {"NAN.KS": p_nan, "NONE.KS": p_none, "ABSENT.KS": p_absent}
+    fms = pd.DataFrame(
+        {"FMS": [float("nan"), None], "Tradeable": [True, True]},
+        index=["NAN.KS", "NONE.KS"],
+    )
+    orders = eng.get_orders(
+        day,
+        positions,
+        fms,
+        {"NAN.KS": df, "NONE.KS": df, "ABSENT.KS": df},
+        cash_balance=1e9,
+    )
+    assert orders == []
+    for p in (p_nan, p_none, p_absent):
+        assert (p.slot, p.action) == (SlotStatus.IN, ActionStatus.HOLD)
+
+
+def test_hard_stop_overnight_transition_day_t_to_t1_open(tmp_path):
+    """Hard stop (-12% Close): Day T frees IN slot & records IN/HOLD overnight;
+    Day T+1 Open fills full exit and removes position (-> OUT/WATCH)."""
+
+    class _MemStorage:
+        def __init__(self, frames: Dict[str, pd.DataFrame]):
+            self._frames = frames
+
+        def load_data(self, ticker: str):
+            df = self._frames.get(ticker)
+            return None if df is None else df.copy()
+
+    class _StaticFmsProvider:
+        formula_id = "alive_pullback_v5"
+
+        def __init__(self, frame: pd.DataFrame):
+            self._frame = frame
+
+        def universe(self, date):
+            return list(self._frame.index)
+
+        def fms_frame(self, date, data_map, **kwargs):
+            return self._frame.copy()
+
+    idx = pd.bdate_range("2024-06-03", periods=12)
+    day_t = idx[-2]
+    day_t1 = idx[-1]
+
+    # HS.KS closes at 85,000 on Day T (<= 100,000 * 0.88), opens at 83,000 on Day T+1
+    hs_df = _ohlcv([100_000.0] * 10 + [85_000.0, 84_000.0], start="2024-06-03")
+    hs_df.loc[day_t1, "Open"] = 83_000.0
+
+    # NEW.KS opens at 50,000 on Day T+1
+    new_df = _ohlcv([50_000.0] * 12, start="2024-06-03")
+    new_df.loc[day_t1, "Open"] = 50_000.0
+
+    fms_df = pd.DataFrame(
+        {"FMS": [9.0, 8.0], "Tradeable": [True, True]},
+        index=["NEW.KS", "HS.KS"],
+    )
+
+    bt = Backtester(
+        start_date=day_t,
+        end_date=day_t1,
+        initial_capital=10_000_000.0,
+        storage=_MemStorage({"HS.KS": hs_df, "NEW.KS": new_df}),
+        seed_symbols=[],
+        max_positions=1,
+        force_liq_on_cap=False,
+        fms_provider=_StaticFmsProvider(fms_df),
+        write_snapshots=False,
+        write_state=False,
+        log_dir=str(tmp_path / "logs_hs_overnight"),
+    )
+    bt.set_master_list(["HS.KS", "NEW.KS"])
+    bt.positions["HS.KS"] = Position(
+        "HS.KS",
+        shares=10,
+        avg_price=100_000.0,
+        total_invested=1_000_000.0,
+        highest_3d_median=100_000.0,
+        in_action=ActionStatus.BUY,
+    )
+    bt.run()
+
+    assert len(bt.history) == 2
+
+    # Day T close (before T+1 Open fill): HS.KS still physically held as IN/HOLD
+    day_t_holdings = {h["ticker"]: h for h in bt.history[0]["holdings"]}
+    assert "HS.KS" in day_t_holdings
+    assert day_t_holdings["HS.KS"]["status"] == "ACCUMULATING"
+    assert day_t_holdings["HS.KS"]["slot"] == "IN"
+    assert day_t_holdings["HS.KS"]["action"] == "HOLD"
+    assert day_t_holdings["HS.KS"]["shares"] == 10
+
+    # Day T+1 Open: HS.KS sold in full at 83,000 (-> WATCH) & NEW.KS bought at 50,000
+    hs_fills = [f for f in bt.fills if f["ticker"] == "HS.KS"]
+    new_fills = [f for f in bt.fills if f["ticker"] == "NEW.KS"]
+    assert len(hs_fills) == 1
+    assert hs_fills[0]["side"] == "SELL"
+    assert "HARD_STOP" in hs_fills[0]["reason"]
+    assert hs_fills[0]["price"] == pytest.approx(83_000.0)
+    assert hs_fills[0]["position_closed"] is True
+
+    assert len(new_fills) == 1
+    assert new_fills[0]["side"] == "BUY"
+    assert new_fills[0]["price"] == pytest.approx(50_000.0)
+
+    assert position_state(bt.positions.get("HS.KS")) == (
+        SlotStatus.OUT,
+        ActionStatus.WATCH,
+    )
+    assert position_state(bt.positions.get("NEW.KS")) == (
+        SlotStatus.IN,
+        ActionStatus.BUY,
+    )
+    day_t1_holdings = {h["ticker"]: h for h in bt.history[1]["holdings"]}
+    assert "HS.KS" not in day_t1_holdings
+    assert "NEW.KS" in day_t1_holdings
 
 
 # --- 3. Backtester ledgers (slot/action) & Prod_v124 zero-behavior-change parity ---
