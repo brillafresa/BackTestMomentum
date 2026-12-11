@@ -100,6 +100,7 @@ def test_legacy_v120_parity_step5_knobs(tmp_path):
         write_state=False,
         log_dir=str(tmp_path / "logs"),
         **LEGACY_V120_BACKTESTER_KWARGS,
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(mock_master_list())
     bt.run()
@@ -272,6 +273,7 @@ def test_trailing_next_open_survives_reconcile_and_fills():
         intraday_hard_stop_guard_pct=0.20,
         entry_gate=EntryGateConfig(gate_id=GATE_NONE),
         log_dir="logs_unused",
+        strategy_preset="legacy_v125",
     )
     bt.positions["X"] = _accum_pos("X", df, shares=10, avg=100.0, hwm=120.0)
     fx = pd.Series(1300.0, index=idx)
@@ -302,6 +304,7 @@ def test_reconcile_keeps_trailing_like_hard_stop():
         write_snapshots=False,
         write_state=False,
         log_dir="logs_unused",
+        strategy_preset="legacy_v125",
     )
     bt.positions["X"] = Position(
         "X",

@@ -84,6 +84,7 @@ def test_small_lot_sell_progresses_when_one_share_above_daily_target() -> None:
         storage=storage,
         seed_symbols=[],
         write_snapshots=False,
+        strategy_preset="legacy_v125",
     )
     bt.positions["PX.KS"] = Position(
         "PX.KS",
@@ -306,6 +307,7 @@ def test_rescue_cancels_pending_liquidation_sell() -> None:
         storage=storage,
         seed_symbols=[],
         write_snapshots=False,
+        strategy_preset="legacy_v125",
     )
     bt.positions["R.KS"] = Position(
         "R.KS",

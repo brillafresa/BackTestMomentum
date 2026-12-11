@@ -75,6 +75,7 @@ def main() -> int:
         fx_jpykrw=jpykrw,
         fx_hkdkrw=hkdkrw,
         log_dir=str(ROOT / "tests" / "fixtures" / "logs"),
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(master)
     bt.run()

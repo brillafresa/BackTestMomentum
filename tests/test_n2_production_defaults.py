@@ -42,6 +42,7 @@ def test_backtester_fms_meta_mirrors_n2(tmp_path):
         write_snapshots=False,
         write_state=False,
         log_dir=str(tmp_path / "logs"),
+        strategy_preset="legacy_v125",
     )
     assert bt.strategy.max_positions == 25
     assert bt.strategy.hard_stop_mode == "daily_close_next_open"
@@ -54,7 +55,7 @@ def test_backtester_fms_meta_mirrors_n2(tmp_path):
     assert bt._fms_meta["intraday_hard_stop_guard_pct"] is None
     assert bt._fms_meta["unify_out_no_rescue"] is True
     assert "replace_weakest_at_cap" not in bt._fms_meta
-    assert APP_VERSION == "v1.25.1"
+    assert APP_VERSION == "v2.0.0"
 
 
 def test_dashboard_run_command_has_no_strategy_overrides():

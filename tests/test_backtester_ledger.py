@@ -45,6 +45,7 @@ def _mock_run(tmp_path, write_state: bool) -> Backtester:
         write_state=write_state,
         log_dir=str(tmp_path / f"logs_{write_state}"),
         **LEGACY_V120_BACKTESTER_KWARGS,
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(mock_master_list())
     bt.run()
@@ -93,6 +94,7 @@ def test_ledgers_capture_reasons_consistently(tmp_path):
         write_snapshots=False,
         write_state=False,
         log_dir=str(tmp_path / "logs"),
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(syms)
     bt.run()

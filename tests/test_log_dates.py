@@ -38,6 +38,7 @@ def _backtester(df: pd.DataFrame, ticker: str, cash: float) -> Backtester:
         seed_symbols=[],
         write_snapshots=False,
         entry_gate=EntryGateConfig(gate_id=GATE_NONE),
+        strategy_preset="legacy_v125",
     )
 
 

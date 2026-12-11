@@ -126,6 +126,7 @@ def test_backtester_clamps_start_before_floor() -> None:
         fx_usdkrw=pd.Series(dtype=float),
         fx_jpykrw=pd.Series(dtype=float),
         fx_hkdkrw=pd.Series(dtype=float),
+        strategy_preset="legacy_v125",
     )
     assert bt.start_date == MIN_BACKTEST_START
     assert bt.end_date >= bt.start_date

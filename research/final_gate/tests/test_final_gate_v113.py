@@ -156,6 +156,7 @@ def test_hash3_backtester_blocks_buy_while_hard_stop_pending_and_keeps_stop():
         storage=_MemStorage({}),
         write_snapshots=False,
         write_state=False,
+        strategy_preset="legacy_v125",
     )
     bt.positions["AAA.KS"] = Position(ticker="AAA.KS", shares=10, avg_price=1000.0)
     bt._enqueue_next_open(
@@ -368,6 +369,7 @@ def test_initial_snapshot_loads_identically_on_v113_and_v125(tmp_path: Path):
         write_snapshots=False,
         write_state=False,
         log_dir=str(tmp_path / "v125"),
+        strategy_preset="legacy_v125",
     )
     bt_v113 = Backtester(
         start_date=pd.Timestamp("2026-01-02"),
@@ -380,6 +382,7 @@ def test_initial_snapshot_loads_identically_on_v113_and_v125(tmp_path: Path):
         write_snapshots=False,
         write_state=False,
         log_dir=str(tmp_path / "v113"),
+        strategy_preset="legacy_v125",
     )
     bt_v113.strategy = StrategyEngineV113()
 

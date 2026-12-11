@@ -174,6 +174,7 @@ def run_one(
         max_positions=exp["max_positions"],
         hard_stop_mode=exp["hard_stop_mode"],
         force_liq_on_cap=exp["force_liq_on_cap"],
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(master)
     bt.run()

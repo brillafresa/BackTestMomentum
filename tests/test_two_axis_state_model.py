@@ -455,6 +455,7 @@ def test_hard_stop_overnight_transition_day_t_to_t1_open(tmp_path):
         write_snapshots=False,
         write_state=False,
         log_dir=str(tmp_path / "logs_hs_overnight"),
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(["HS.KS", "NEW.KS"])
     bt.positions["HS.KS"] = Position(
@@ -546,6 +547,7 @@ def test_prod_v124_mock_fixture_bit_exact_parity_and_two_axis_ledgers(tmp_path):
         write_snapshots=False,
         write_state=False,
         log_dir=str(tmp_path / "logs_mock"),
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(mock_master_list())
     bt.run()
@@ -566,6 +568,7 @@ def test_prod_v124_trend_world_bit_exact_parity_and_two_axis_ledgers(tmp_path):
         write_snapshots=False,
         write_state=False,
         log_dir=str(tmp_path / "logs_world"),
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(syms)
     bt.run()

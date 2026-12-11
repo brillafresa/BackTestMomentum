@@ -28,6 +28,12 @@ from src.logic.fms_lab.formulas_step25 import is_step25_formula, step25_fingerpr
 from src.logic.entry_gate import GATE_NONE, EntryGateConfig
 from src.data.storage import StorageManager
 from src.data.fx_loader import load_fx_for_fms
+from src.logic.champion_engine import (
+    ChampionStrategyEngine,
+    build_gate_index_series,
+    build_strategy_engine,
+)
+from src.logic.champion_rules import resolve_strategy_preset
 from src.logic.sim_bounds import MIN_BACKTEST_START
 from src.logic.run_period import RUN_MODE_UNSPECIFIED
 
@@ -67,7 +73,8 @@ class Backtester:
                  trail_activation_pct: Optional[float] = None,
                  trail_drop_pct: Optional[float] = None,
                  initial_snapshot_path: Optional[str] = None,
-                 unify_out_no_rescue: Optional[bool] = None):
+                 unify_out_no_rescue: Optional[bool] = None,
+                 strategy_preset: Optional[str] = None):
         
         start_ts = pd.Timestamp(start_date)
         end_ts = pd.Timestamp(end_date)
@@ -184,7 +191,10 @@ class Backtester:
             strat_kwargs["trail_drop_pct"] = float(trail_drop_pct)
         if unify_out_no_rescue is not None:
             strat_kwargs["unify_out_no_rescue"] = bool(unify_out_no_rescue)
-        self.strategy = StrategyEngine(**strat_kwargs)
+        # v2.0.0 champion engine by default; "legacy_v125" selects plain v1.25.0 StrategyEngine.
+        self.strategy_preset: str = resolve_strategy_preset(strategy_preset)
+        self.strategy = build_strategy_engine(self.strategy_preset, **strat_kwargs)
+        self.run_meta.setdefault("strategy_preset", self.strategy_preset)
 
         self._fms_meta = {
             **fingerprint_metadata(
@@ -287,6 +297,21 @@ class Backtester:
             return None
         return self.storage.load_data(ticker)
 
+    def _attach_champion_gate_series(self) -> None:
+        """Feed VOO-in-KRW and 102110.KS into the champion index gate (storage + resolved FX)."""
+        if not isinstance(self.strategy, ChampionStrategyEngine):
+            return
+        voo_krw, kr_idx = build_gate_index_series(
+            self._ticker_frame("VOO"),
+            self._ticker_frame("102110.KS"),
+            self._fx_usdkrw,
+        )
+        if voo_krw is None or kr_idx is None:
+            logger.warning(
+                "Champion index gate inputs unavailable (VOO / 102110.KS / USDKRW); gate stays NORMAL"
+            )
+        self.strategy.set_gate_index_series(voo_krw, kr_idx)
+
     def _pending_hard_stop_tickers(self) -> set:
         return {
             p.ticker
@@ -354,6 +379,7 @@ class Backtester:
         dates = pd.date_range(start=self.start_date, end=self.end_date, freq='B')
         fx_usdkrw, fx_jpykrw, fx_hkdkrw = self._resolve_fx()
         self._fx_usdkrw, self._fx_jpykrw, self._fx_hkdkrw = fx_usdkrw, fx_jpykrw, fx_hkdkrw
+        self._attach_champion_gate_series()
 
         for i, date in enumerate(dates):
             if i % 20 == 0:

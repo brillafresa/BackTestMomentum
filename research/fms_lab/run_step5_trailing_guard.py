@@ -186,6 +186,7 @@ def run_one(
         trailing_intraday_guard_pct=exp["trailing_intraday_guard_pct"],
         trail_activation_pct=exp["trail_activation_pct"],
         trail_drop_pct=exp["trail_drop_pct"],
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(master)
     bt.run()

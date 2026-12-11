@@ -194,6 +194,7 @@ def run_one(
         accum_mid_krw=exp["accum_mid_krw"],
         max_positions=exp["max_positions"],
         hard_stop_mode=exp["hard_stop_mode"],
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(master)
     bt.run()

@@ -119,6 +119,7 @@ def run_gate_bt(
         entry_gate=gate,
         seed_symbols=["VOO", "QQQ", "IAU", "102110.KS"],
         write_snapshots=False,
+        strategy_preset="legacy_v125",
     )
     bt.log_dir = str(log_dir)
     bt.snapshot_dir = str(Path(bt.log_dir) / "snapshots")

@@ -53,6 +53,7 @@ def run_bt(start, end, storage, master, fx, log_dir: Path, provider=None) -> Bac
         write_snapshots=False,
         write_state=False,
         log_dir=str(log_dir),
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(master)
     bt.run()

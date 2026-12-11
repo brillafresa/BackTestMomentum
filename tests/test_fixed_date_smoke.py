@@ -108,6 +108,7 @@ def test_direct_backtester_is_unspecified(tmp_path, monkeypatch):
         pd.Timestamp("2024-12-27"),
         storage=mock_storage(),
         **_fx_kwargs(),
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(mock_master_list())
     bt.run()

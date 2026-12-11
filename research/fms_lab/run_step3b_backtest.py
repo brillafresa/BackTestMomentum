@@ -134,6 +134,7 @@ def run_one(period_name: str, formula_id: str, start: str, end: str, cache_dir: 
         write_state=False,
         run_meta={"run_mode": RUN_MODE_FIXED},
         log_dir=str(run_dir / "engine_logs"),
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(master)
     bt.run()

@@ -172,6 +172,7 @@ def test_backtester_applies_snapshot(tmp_path):
         write_snapshots=False,
         write_state=False,
         log_dir=str(tmp_path / "logs"),
+        strategy_preset="legacy_v125",
     )
     assert bt.seed_symbols == []
     assert bt.cash == pytest.approx(40776.0)
@@ -188,6 +189,7 @@ def test_default_backtester_unchanged(tmp_path):
         write_snapshots=False,
         write_state=False,
         log_dir=str(tmp_path / "logs"),
+        strategy_preset="legacy_v125",
     )
     assert bt.initial_snapshot_path is None
     assert bt.seed_symbols == ["VOO", "QQQ", "IAU", "102110.KS"]

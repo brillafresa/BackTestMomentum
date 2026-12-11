@@ -301,6 +301,7 @@ def run_one(
         log_dir=str(run_dir / "engine_logs"),
         intraday_hard_stop_guard_pct=exp["intraday_hard_stop_guard_pct"],
         unify_out_no_rescue=unify_out,
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(master)
     bt.run()

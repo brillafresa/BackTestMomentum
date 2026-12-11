@@ -65,6 +65,7 @@ def _run(world_dir, syms, fx, log_dir, fid, provider=None) -> Backtester:
         write_snapshots=False,
         write_state=False,
         log_dir=str(log_dir),
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(syms)
     bt.run()

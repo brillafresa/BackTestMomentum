@@ -36,6 +36,7 @@ def test_injected_log_dir_receives_state(tmp_path):
         storage=mock_storage(),
         log_dir=str(target),
         **_fx_kwargs(),
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(mock_master_list())
     bt.run()
@@ -53,6 +54,7 @@ def test_default_log_dir_is_isolated_from_repo(tmp_path):
         pd.Timestamp("2024-12-27"),
         storage=mock_storage(),
         **_fx_kwargs(),
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(mock_master_list())
     bt.run()

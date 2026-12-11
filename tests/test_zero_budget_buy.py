@@ -111,6 +111,7 @@ def test_execute_orders_skips_zero_target_buy() -> None:
         storage=storage,
         seed_symbols=[],
         write_snapshots=False,
+        strategy_preset="legacy_v125",
     )
     bt.cash = 1e9
     bt.reset_daily_events()
@@ -140,6 +141,7 @@ def test_execute_orders_still_allows_one_share_within_budget_plus_90k() -> None:
         storage=storage,
         seed_symbols=[],
         write_snapshots=False,
+        strategy_preset="legacy_v125",
     )
     bt.cash = 1e9
     bt.reset_daily_events()

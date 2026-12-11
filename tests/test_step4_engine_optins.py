@@ -81,6 +81,7 @@ def test_legacy_v120_kwargs_match_golden(tmp_path):
         write_state=False,
         log_dir=str(tmp_path / "logs"),
         **LEGACY_V120_BACKTESTER_KWARGS,
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(mock_master_list())
     bt.run()

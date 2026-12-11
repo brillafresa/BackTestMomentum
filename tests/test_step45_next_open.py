@@ -94,6 +94,7 @@ def test_legacy_v120_parity_and_force_liq_on_cap_true(tmp_path):
         write_state=False,
         log_dir=str(tmp_path / "logs"),
         **LEGACY_V120_BACKTESTER_KWARGS,
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(mock_master_list())
     bt.run()
@@ -191,6 +192,7 @@ def test_next_open_fill_survives_reconcile():
         hard_stop_mode="daily_close_next_open",
         entry_gate=EntryGateConfig(gate_id=GATE_NONE),
         log_dir="logs_unused",
+        strategy_preset="legacy_v125",
     )
     bt.positions["X"] = Position(
         "X",
@@ -232,6 +234,7 @@ def test_next_open_hard_stop_no_duplicate_stack():
         write_state=False,
         hard_stop_mode="daily_close_next_open",
         log_dir="logs_unused",
+        strategy_preset="legacy_v125",
     )
     o1 = Order("X", SignalType.SELL, 10, reason="HARD_STOP_m", execution_price=None)
     o2 = Order("X", SignalType.SELL, 10, reason="HARD_STOP_m", execution_price=None)

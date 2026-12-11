@@ -147,7 +147,7 @@ def _run_one_job(job: Dict[str, Any]) -> Dict[str, Any]:
         "initial_snapshot_path": job["initial_snapshot_path"],
     }
 
-    bt = Backtester(**bt_kwargs)
+    bt = Backtester(**bt_kwargs, strategy_preset="legacy_v125")
     if strategy_id == "v113_patched":
         bt.strategy = StrategyEngineV113(entry_gate=V113_ENTRY_GATE)
 

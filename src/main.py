@@ -23,6 +23,7 @@ from src.logic.run_period import (
     get_data_bounds,
     resolve_fixed_period,
 )
+from src.logic.champion_rules import DEFAULT_STRATEGY_PRESET, STRATEGY_PRESETS
 from src.logic.fms_features import PRODUCTION_FORMULA_ID
 from src.logic.fms_lab.formulas_step25 import STEP25_FORMULA_IDS
 from src.logic.initial_snapshot import (
@@ -148,6 +149,10 @@ def parse_run_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
                         choices=[PRODUCTION_FORMULA_ID, *STEP25_FORMULA_IDS],
                         help='FMS scorer (default: production alive_pullback_v5; '
                              'step25_* = Step 3B opt-in candidates, FMS = k * raw)')
+    parser.add_argument('--strategy-preset', default=DEFAULT_STRATEGY_PRESET,
+                        choices=list(STRATEGY_PRESETS),
+                        help='Portfolio rule set (default: v2.0.0 champion; '
+                             'legacy_v125 = plain v1.25.0 StrategyEngine)')
     args = parser.parse_args(argv)
 
     if args.start_date is None:
@@ -185,6 +190,9 @@ def backtester_kwargs_for(args: argparse.Namespace) -> Optional[Dict[str, Any]]:
     kwargs: Dict[str, Any] = {}
     if getattr(args, "fms_formula", PRODUCTION_FORMULA_ID) != PRODUCTION_FORMULA_ID:
         kwargs["fms_formula_id"] = args.fms_formula
+    preset = getattr(args, "strategy_preset", DEFAULT_STRATEGY_PRESET)
+    if preset != DEFAULT_STRATEGY_PRESET:
+        kwargs["strategy_preset"] = preset
     snap_kwargs = snapshot_kwargs_from_env_or_default()
     if snap_kwargs:
         kwargs.update(snap_kwargs)

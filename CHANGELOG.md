@@ -4,6 +4,34 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v2.0.0] - 2026-12-11
+
+**Breaking default change.** Promote the Phase 2 research champion `W45D_P4_TrailMid` into `src/` as the production default. The v1.25.0 engine remains available bit-exact as the `legacy_v125` preset. The 2-axis state model, FMS, Tradeable, universe, and the `ensure_history` data path are unchanged.
+
+### Changed
+- **Default strategy preset is now `v2.0.0`** (`src/logic/champion_rules.py`, `src/logic/champion_engine.py`). `Backtester`, the CLI, the dashboard run path, and Monte Carlo all use it unless told otherwise.
+- **Seven champion rules ported:**
+  - (a) Hong Kong (`.HK`) excluded from new buys and from the breadth denominator.
+  - (b) No rebuy after a trailing sell, until the position is fully closed.
+  - (c) Trailing stop: arm at `+10%` (was `+7%`), trigger unchanged at `HWM × 0.93`, sell `40%` (was `50%`) rounded up with a 1-share minimum.
+  - (d) `breadth_trend` regime brake: causal daily breadth of `FMS ≥ 4.5 & Tradeable` names, MA5 vs MA60 cooling, with a `3%` ratio floor and a `15`-name minimum. One condition gives `BRAKE_HALF`, both give `BRAKE_ZERO`.
+  - (e) Per-market index gate on VOO (in KRW) for USA and `102110.KS` for KOR, with SMA50/SMA100 three-tier states. It combines with breadth by taking the stricter state.
+  - (f) Dynamic daily budget: high tier `max(900k, equity × 0.40%)`, mid tier `max(600k, equity × 0.27%)`.
+  - (g) Per-position cost cap `max(9M, equity × 4.5%)` KRW, applied to held names.
+- **Strategy knob is now explicit.** `Backtester(strategy_preset=...)` and `python -m src.main --strategy-preset {v2.0.0,legacy_v125}` select the engine. `legacy_v125` is the plain `StrategyEngine`, which is unchanged from v1.25.0.
+- **Index inputs:** `Backtester.run()` attaches VOO and `102110.KS` series from the existing storage layer after FX resolution. If inputs are missing, the index gate stays `NORMAL` and a warning is logged.
+- **Documentation:** `STRATEGY_DESCRIPTION.md` rewritten to the v2.0.0 rules, with the v1.25.0 rules kept as Appendix A. `research/phase2_tuning/README.md` records the frozen champion.
+
+### Added
+- `tests/test_v2_champion_rules.py`: isolated synthetic-fixture harness (no yfinance or `DataFetcher`) covering each rule (a)–(g), breadth and index-gate tier transitions, the preset contract, and the CLI flag.
+- `scripts/verify_v2_parity.py`: bit-exact parity gate. `v2.0.0` must match the W45D run artifacts. `legacy_v125` must match the v1.25.0 Final Gate `full__v125_prod` artifacts. Comparison uses `assert_frame_equal(check_exact=True)` on equity curve, fills, and status events.
+
+### Pinned
+- All tests and research runners that assert v1.25.x behavior now pass `strategy_preset="legacy_v125"` explicitly, without changing their expected values. Examples are the two-axis, N2 defaults, step 4/4.5/5 opt-ins, final gate, and wave runners. `tests/test_strategy_doc_parity.py` runs on the champion default.
+
+### Research reference (W45D, full period 2018-01-01 .. 2026-12-07, 300M KRW, 0.20% one-way)
+- Net CAGR `+20.61%`, Net MDD `-23.52%`, Net Sharpe `0.99`, vs VOO `+4.42%`. Legacy `v125_prod` on the same run: Net CAGR `+9.64%`, MDD `-22.79%`.
+
 ## [v1.25.1] - 2026-12-10
 
 Add the isolated **Final Gate Verification Harness & Benchmark/Cost-Sensitivity Suite** (`research/final_gate/`) comparing forward-patched `v1.13.16` (`#1-#10` defect/infra/universe fixes applied, `#11-#21` strategy rules verbatim) against unmodified production `v1.25.0` across `full` (`2018-01-01..2026-12-07`), `ytd2026_clean`, and `ytd2026_snapshot` (`config/initial_snapshot_20260101.json.bak`), and sync harness/documentation SSOTs.

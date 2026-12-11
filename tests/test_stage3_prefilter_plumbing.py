@@ -172,6 +172,7 @@ def test_superset_cache_parity_and_entry_gate_replay(tmp_path):
             write_snapshots=False,
             write_state=False,
             log_dir=str(tmp_path / "logs_fail"),
+            strategy_preset="legacy_v125",
         )
 
     # Full Backtester run with GATE_VOL_CAP + Relaxed + Q4 all succeed cleanly
@@ -187,6 +188,7 @@ def test_superset_cache_parity_and_entry_gate_replay(tmp_path):
         write_snapshots=False,
         write_state=False,
         log_dir=str(tmp_path / "logs_gate"),
+        strategy_preset="legacy_v125",
     )
     bt_gate.set_master_list(syms)
     bt_gate.run()
@@ -211,6 +213,7 @@ def test_superset_cache_parity_and_entry_gate_replay(tmp_path):
         write_snapshots=False,
         write_state=False,
         log_dir=str(tmp_path / "logs_q4"),
+        strategy_preset="legacy_v125",
     )
     bt_q4.set_master_list(syms)
     bt_q4.run()

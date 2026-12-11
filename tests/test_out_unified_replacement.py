@@ -193,6 +193,7 @@ def test_backtester_defaults_unify_true_and_no_exp_b(tmp_path):
         write_snapshots=False,
         write_state=False,
         log_dir=str(tmp_path / "logs"),
+        strategy_preset="legacy_v125",
     )
     assert bt.strategy.unify_out_no_rescue is True
     assert not hasattr(bt.strategy, "replace_weakest_at_cap")
@@ -209,6 +210,7 @@ def test_backtester_legacy_unify_false_opt_out(tmp_path):
         write_state=False,
         log_dir=str(tmp_path / "logs"),
         unify_out_no_rescue=False,
+        strategy_preset="legacy_v125",
     )
     assert bt.strategy.unify_out_no_rescue is False
     assert bt._fms_meta["unify_out_no_rescue"] is False

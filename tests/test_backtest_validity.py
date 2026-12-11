@@ -274,6 +274,7 @@ def test_accounting_t_equity_excludes_t1_open_fills():
         fx_hkdkrw=None,
         seed_symbols=["SEED.KS"],
         seed_value=10_000_000.0,
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(["SEED.KS"])
     bt.run()
@@ -336,6 +337,7 @@ def test_holiday_defers_open_fill_but_allows_status_decision():
         initial_capital=50_000_000.0,
         storage=storage,
         seed_symbols=[],
+        strategy_preset="legacy_v125",
     )
     bt.positions = {"AAA.KS": pos}
     bt._pending_orders = [
@@ -366,7 +368,8 @@ def test_us_buy_debits_cash_in_krw():
         storage=storage,
         fx_usdkrw=fx,
         seed_symbols=["AAPL"],
-        seed_value=1_300_000.0,  # → 10 shares at 100 USD * 1300
+        seed_value=1_300_000.0,  # → 10 shares at 100 USD * 1300,
+        strategy_preset="legacy_v125",
     )
     bt.set_master_list(["AAPL"])
     bt.run()
@@ -392,6 +395,7 @@ def test_hard_stop_full_exit_deletes_position_no_ghost_accum():
         seed_symbols=[],
         write_snapshots=False,
         entry_gate=EntryGateConfig(gate_id=GATE_NONE),
+        strategy_preset="legacy_v125",
     )
     bt.positions["DEAD.KS"] = Position(
         "DEAD.KS",
