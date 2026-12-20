@@ -1,8 +1,9 @@
-"""v2.0.0 champion strategy engine (W45D_P4_TrailMid promoted into ``src/``).
+"""Frozen v2.0.0 B0 champion strategy engine (W45D_P4_TrailMid).
 
 ``ChampionStrategyEngine`` subclasses the v1.25.0 ``StrategyEngine`` without
 modifying it. The base class therefore remains the bit-exact ``legacy_v125``
 engine. The seven champion rules are documented in ``champion_rules``.
+v2.1.0 T2 rearm lives in ``src.logic.trailing_rearm.TrailingRearmStrategyEngine``.
 
 Port notes (research -> production):
 
@@ -73,7 +74,7 @@ def build_gate_index_series(
 
 
 class ChampionStrategyEngine(StrategyEngine):
-    """v2.0.0 champion engine. Construct via ``build_strategy_engine``."""
+    """Frozen v2.0.0 B0 champion engine. Construct via ``build_strategy_engine``."""
 
     def __init__(
         self,
@@ -145,6 +146,34 @@ class ChampionStrategyEngine(StrategyEngine):
         live = {t for t, p in positions.items() if p.shares > 0}
         for stale in list(self._trailing_triggered - live):
             self._trailing_triggered.discard(stale)
+        self._sync_rearm_state(positions)
+
+    def _sync_rearm_state(self, positions: Dict[str, Position]) -> None:
+        """B0 has no extra rearm lifecycle. v2.1.0 T2 overrides this."""
+        return
+
+    def _trailing_is_active(self, p: Position, prior_3d_median: float) -> bool:
+        """B0 arm: prior-day 3d median at least +10% vs average cost."""
+        return prior_3d_median >= p.avg_price * self.TRAIL_ACTIVATION_MULT
+
+    def _capture_trail_trigger_hwm(self, ticker: str, hwm: float) -> None:
+        """B0 does not keep a trigger HWM. T2 stores it until the fill hook."""
+        return
+
+    def pending_trail_hwm(self, ticker: str) -> Optional[float]:
+        """HWM captured when a trailing order was emitted. B0 returns None."""
+        return None
+
+    def on_trailing_fill(
+        self,
+        ticker: str,
+        fill_date: pd.Timestamp,
+        fill_price: Optional[float],
+        shares_left: int,
+        trigger_hwm: Optional[float] = None,
+    ) -> None:
+        """Post-fill hook. B0 is a no-op so calling it cannot change W45D fills."""
+        return
 
     # ------------------------------------------------------------------
     # (d) breadth_trend brake
@@ -511,7 +540,7 @@ class ChampionStrategyEngine(StrategyEngine):
             entry_dt = self._first_entry_date(p)
             prior_3d_median = self.prior_day_3d_median(df, on_or_after=entry_dt)
             if not np.isnan(prior_3d_median):
-                is_active = prior_3d_median >= p.avg_price * self.TRAIL_ACTIVATION_MULT
+                is_active = self._trailing_is_active(p, prior_3d_median)
                 if is_active and p.highest_3d_median > 0:
                     trail_stop_price = p.highest_3d_median * self.TRAIL_TRIGGER_MULT
                     if day_low <= trail_stop_price:
@@ -520,6 +549,9 @@ class ChampionStrategyEngine(StrategyEngine):
                         )
                         qty_to_sell = self._trailing_sell_qty(p.shares)
                         if qty_to_sell > 0:
+                            self._capture_trail_trigger_hwm(
+                                p.ticker, float(p.highest_3d_median)
+                            )
                             orders.append(
                                 Order(
                                     p.ticker,
@@ -951,7 +983,15 @@ def build_strategy_engine(
     **strategy_kwargs,
 ) -> StrategyEngine:
     """Construct the engine for a preset. ``legacy_v125`` returns the plain base engine."""
-    rules = champion_rules_for(preset)
+    from src.logic.champion_rules import PRESET_V210, resolve_strategy_preset
+    from src.logic.trailing_rearm import TrailingRearmStrategyEngine
+
+    name = resolve_strategy_preset(preset)
+    rules = champion_rules_for(name)
     if rules is None:
         return StrategyEngine(**strategy_kwargs)
+    if name == PRESET_V210:
+        return TrailingRearmStrategyEngine(
+            rules, voo_krw=voo_krw, kr_idx=kr_idx, **strategy_kwargs
+        )
     return ChampionStrategyEngine(rules, voo_krw=voo_krw, kr_idx=kr_idx, **strategy_kwargs)

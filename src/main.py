@@ -151,7 +151,8 @@ def parse_run_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
                              'step25_* = Step 3B opt-in candidates, FMS = k * raw)')
     parser.add_argument('--strategy-preset', default=DEFAULT_STRATEGY_PRESET,
                         choices=list(STRATEGY_PRESETS),
-                        help='Portfolio rule set (default: v2.0.0 champion; '
+                        help='Portfolio rule set (default: v2.1.0 T2 rearm; '
+                             'v2.0.0 = frozen B0 champion; '
                              'legacy_v125 = plain v1.25.0 StrategyEngine)')
     args = parser.parse_args(argv)
 

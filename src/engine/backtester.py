@@ -191,7 +191,7 @@ class Backtester:
             strat_kwargs["trail_drop_pct"] = float(trail_drop_pct)
         if unify_out_no_rescue is not None:
             strat_kwargs["unify_out_no_rescue"] = bool(unify_out_no_rescue)
-        # v2.0.0 champion engine by default; "legacy_v125" selects plain v1.25.0 StrategyEngine.
+        # v2.1.0 T2 rearm by default; "v2.0.0" is frozen B0; "legacy_v125" is v1.25.0.
         self.strategy_preset: str = resolve_strategy_preset(strategy_preset)
         self.strategy = build_strategy_engine(self.strategy_preset, **strat_kwargs)
         self.run_meta.setdefault("strategy_preset", self.strategy_preset)
@@ -598,6 +598,32 @@ class Backtester:
                 kept.append(order)
         self._pending_orders = kept
 
+    def _notify_trailing_fill(
+        self,
+        ticker: str,
+        fill_date: pd.Timestamp,
+        fill_price: float,
+    ) -> None:
+        """Call the strategy fill hook after a trailing sell and the HWM reset."""
+        hook = getattr(self.strategy, "on_trailing_fill", None)
+        if not callable(hook):
+            return
+        shares_left = 0
+        held = self.positions.get(ticker)
+        if held is not None:
+            shares_left = int(held.shares)
+        trigger_hwm = None
+        pending = getattr(self.strategy, "pending_trail_hwm", None)
+        if callable(pending):
+            trigger_hwm = pending(ticker)
+        hook(
+            ticker,
+            pd.Timestamp(fill_date),
+            float(fill_price),
+            shares_left,
+            trigger_hwm=trigger_hwm,
+        )
+
     def execute_orders(self, orders: List[Order], execute_date: pd.Timestamp):
         # SELL before BUY; among BUYs higher FMS priority first (doc cash shortage).
         sorted_orders = sorted(
@@ -801,6 +827,9 @@ class Backtester:
                             f"sold {qty} @ {price:.2f}, {p.shares} left. "
                             f"Remainder Avg: {p.avg_price:.2f}, High Watermark Reset to: {p.highest_3d_median:.2f}"
                         )
+
+                if "TRAILING_STOP" in (order.reason or ""):
+                    self._notify_trailing_fill(order.ticker, execute_date, price)
 
     def record_state(self, date, data_map):
         equity = self.cash

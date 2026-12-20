@@ -1,4 +1,4 @@
-"""v2.0.0 champion rule set (promoted from research ``W45D_P4_TrailMid``).
+"""Champion rule set (promoted from research ``W45D_P4_TrailMid``).
 
 Seven rules are layered on top of the v1.25.0 ``StrategyEngine`` contract:
 
@@ -12,7 +12,8 @@ Seven rules are layered on top of the v1.25.0 ``StrategyEngine`` contract:
 
 Presets:
 
-- ``v2.0.0`` (default): ``ChampionRules()`` on ``ChampionStrategyEngine``.
+- ``v2.1.0`` (default): T2 trailing rearm on the champion rules.
+- ``v2.0.0``: frozen B0 multi-fire champion (``ChampionStrategyEngine``).
 - ``legacy_v125``: plain ``StrategyEngine`` (bit-exact v1.25.0 behavior).
 
 This module is pure configuration. It never touches data or FX.
@@ -23,10 +24,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
+PRESET_V210 = "v2.1.0"
 PRESET_V200 = "v2.0.0"
 PRESET_LEGACY_V125 = "legacy_v125"
-DEFAULT_STRATEGY_PRESET = PRESET_V200
-STRATEGY_PRESETS: Tuple[str, ...] = (PRESET_V200, PRESET_LEGACY_V125)
+DEFAULT_STRATEGY_PRESET = PRESET_V210
+STRATEGY_PRESETS: Tuple[str, ...] = (PRESET_V210, PRESET_V200, PRESET_LEGACY_V125)
 
 
 @dataclass(frozen=True)
@@ -56,7 +58,7 @@ class ChampionRules:
 
 
 def resolve_strategy_preset(preset: Optional[str]) -> str:
-    """Canonical preset name. ``None`` (unspecified) resolves to the v2.0.0 default."""
+    """Canonical preset name. ``None`` (unspecified) resolves to the v2.1.0 default."""
     name = DEFAULT_STRATEGY_PRESET if preset is None else str(preset).strip()
     if name not in STRATEGY_PRESETS:
         raise ValueError(

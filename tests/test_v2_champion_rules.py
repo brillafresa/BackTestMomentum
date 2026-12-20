@@ -23,9 +23,11 @@ from src.logic.champion_rules import (
     DEFAULT_STRATEGY_PRESET,
     PRESET_LEGACY_V125,
     PRESET_V200,
+    PRESET_V210,
     ChampionRules,
     champion_rules_for,
 )
+from src.logic.trailing_rearm import TrailingRearmStrategyEngine
 from src.logic.strategy import BuyLot, Position, SignalType, StrategyEngine
 
 DATE = pd.Timestamp("2024-06-03")
@@ -59,9 +61,10 @@ def _ohlc(price: float, date: pd.Timestamp = DATE) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 # Preset / contract
 # ---------------------------------------------------------------------------
-def test_default_preset_is_v200_champion_rules():
-    assert DEFAULT_STRATEGY_PRESET == PRESET_V200 == "v2.0.0"
+def test_default_preset_is_v210_t2_and_v200_stays_b0():
+    assert DEFAULT_STRATEGY_PRESET == PRESET_V210 == "v2.1.0"
     assert champion_rules_for(None) == ChampionRules()
+    assert champion_rules_for(PRESET_V210) == ChampionRules()
     assert champion_rules_for(PRESET_V200) == ChampionRules()
 
 
@@ -87,7 +90,9 @@ def test_legacy_preset_builds_plain_v125_engine():
     assert champion_rules_for(PRESET_LEGACY_V125) is None
     legacy = build_strategy_engine(PRESET_LEGACY_V125)
     assert type(legacy) is StrategyEngine
-    assert isinstance(build_strategy_engine(PRESET_V200), ChampionStrategyEngine)
+    assert type(build_strategy_engine(PRESET_V200)) is ChampionStrategyEngine
+    assert isinstance(build_strategy_engine(PRESET_V210), TrailingRearmStrategyEngine)
+    assert isinstance(build_strategy_engine(None), TrailingRearmStrategyEngine)
 
 
 def test_unknown_preset_is_rejected():
@@ -370,9 +375,14 @@ def test_cli_defaults_to_champion_and_legacy_flag_pins_v125():
     from src.main import backtester_kwargs_for, parse_run_args
 
     default_args = parse_run_args(["--start-date", "2021-03-04", "--days", "252", "--no-fetch"])
-    assert default_args.strategy_preset == "v2.0.0"
+    assert default_args.strategy_preset == "v2.1.0"
     default_kw = backtester_kwargs_for(default_args) or {}
     assert "strategy_preset" not in default_kw
+
+    frozen_args = parse_run_args(
+        ["--start-date", "2021-03-04", "--days", "252", "--no-fetch", "--strategy-preset", "v2.0.0"]
+    )
+    assert (backtester_kwargs_for(frozen_args) or {})["strategy_preset"] == "v2.0.0"
 
     legacy_args = parse_run_args(
         ["--start-date", "2021-03-04", "--days", "252", "--no-fetch", "--strategy-preset", "legacy_v125"]

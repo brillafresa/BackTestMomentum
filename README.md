@@ -1,6 +1,6 @@
 # Event-Driven Momentum Backtesting System
 
-![Version](https://img.shields.io/badge/version-v2.0.0-blue)
+![Version](https://img.shields.io/badge/version-v2.1.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-green)
 
 A sophisticated backtesting system simulating a "Daily Installment Buying & Selling" strategy using Monte Carlo methods.
@@ -120,7 +120,8 @@ The strategy implements:
 4.  **Liquidation**: Value-based selling rules (FIFO): small lots (start value ≤ 1M KRW) sell 200k/day, large lots sell 1/20 of the starting shares per day. Forces max **10 stocks per day** into liquidation if cash is insufficient, prioritizing stocks below the `(EMA50 + EMA20)/2` midpoint, then ACCUM FMS bottom-half by Day-T mark KRW.
 5.  **Risk Management (Intraday)**:
     *   **Hard Stop**: Triggered if Intraday Low $\le$ -12% (Immediate Market Sell).
-    *   **Trailing Stop**: Defines High based on **Prior Day's 3-Day Close Median**.
-        *   Activation: Prior Day's 3-Day Close Median $\ge$ +7%.
-        *   Trigger: Intraday Low $\le$ Highest 3-Day Close Median -7%.
-        *   Action: 50% Intraday Market Sell (FIFO).
+    *   **Trailing Stop (v2.1.0 default, T2 rearm)**: High watermark is the prior-day 3-day Close median.
+        *   First arm: prior-day 3-day Close median $\ge$ average cost $\times 1.10$.
+        *   Trigger: Intraday Low $\le$ HWM $\times 0.93$. Sell $\lceil 40\% \rceil$ (minimum 1 share). No rebuy until the position is fully closed.
+        *   After a partial trail fill: store that day's trigger HWM as `prev_hwm`, reset HWM to the fill-basis 3-day median, keep tracking HWM while disarmed. Rearm only if the prior-day 3-day median is **strictly above** `prev_hwm` **and** still at least $+10\%$ vs average cost.
+        *   Frozen `--strategy-preset v2.0.0` keeps the B0 multi-fire champion (rearm on $+10\%$ alone). `legacy_v125` keeps the v1.25.0 $+7\%$ / 50% trail.

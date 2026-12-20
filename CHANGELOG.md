@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v2.1.0] - 2026-12-20
+
+**Breaking default change.** Promote research trailing-rearm policy **T2** as the production default. The v2.0.0 B0 multi-fire champion stays bit-exact as preset `v2.0.0`. T1/T3/T4/T5 and average-cost lots stay in `research/trailing_rearm/`.
+
+### Changed
+- **Default strategy preset is now `v2.1.0`** (`src/logic/champion_rules.py`, `src/logic/trailing_rearm.py`). `Backtester`, the CLI, the dashboard run path, and Monte Carlo all use T2 unless told otherwise.
+- **T2 rearm:** first fire matches W45D (`+10%` arm, `Low <= HWM × 0.93`, `ceil(40%)`, `no_rebuy_after_trailing`). On a trailing fill the engine stores that day's trigger HWM as `prev_hwm`, the backtester resets HWM to the fill-basis prior-day 3d median, and HWM keeps tracking MED3 while disarmed. Rearm requires `prior_3d_median > prev_hwm` **and** `>= avg × 1.10` (equality does not rearm). A later fire replaces `prev_hwm`. Full exit clears the trailing life. Adds stay blocked until full exit.
+- **Production fill hook:** `Backtester.execute_orders` calls `on_trailing_fill` after the trailing fill and HWM reset. Engine-only T2 is not sufficient.
+- **Frozen B0:** `--strategy-preset v2.0.0` still builds `ChampionStrategyEngine`. Research B0 remains bound to that frozen engine.
+
+### Added
+- `tests/test_t2_trailing_rearm.py`: isolated T2 harness, including the production Backtester fill hook.
+- `scripts/verify_v2_parity.py` now also requires `v2.1.0` to match Stage 1 `logs/trailing_rearm/runs/T2__FIFO` exactly, while `v2.0.0` still matches W45D.
+
 ## [v2.0.0] - 2026-12-11
 
 **Breaking default change.** Promote the Phase 2 research champion `W45D_P4_TrailMid` into `src/` as the production default. The v1.25.0 engine remains available bit-exact as the `legacy_v125` preset. The 2-axis state model, FMS, Tradeable, universe, and the `ensure_history` data path are unchanged.

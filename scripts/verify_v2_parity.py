@@ -1,22 +1,23 @@
-"""Bit-level parity gate for the v2.0.0 promotion.
+"""Bit-level parity gate for champion presets.
 
-Runs the full-period production ``Backtester`` on the shared FMS cache under two
-presets and compares every ledger against an immutable reference artifact:
+Runs the full-period production ``Backtester`` on the shared FMS cache and
+compares every ledger against an immutable reference artifact:
 
-- ``v200``         (default champion)  vs  ``logs/phase2_tuning/wave45/runs/full__W45D_P4_TrailMid``
+- ``v2.1.0``       (default T2 rearm)  vs  ``logs/trailing_rearm/runs/T2__FIFO``
+- ``v2.0.0``       (frozen B0 champion) vs  ``logs/phase2_tuning/wave45/runs/full__W45D_P4_TrailMid``
 - ``legacy_v125``  (plain v1.25.0)     vs  ``logs/final_gate_v113_vs_v125/runs/full__v125_prod``
 
 Compared with exact equality (``check_exact=True``): ``equity_curve.parquet``,
 ``fills.parquet``, ``status_events.parquet``, plus ``final_equity`` and row counts
 from ``run_meta.json``. Any mismatch exits 1. Nothing is tolerated.
+Reference artifacts are read only and never rewritten.
 
-Outputs go to ``logs/v2_parity/`` (gitignored). The reference artifacts are read
-only and never rewritten.
+Outputs go to ``logs/v2_parity/`` (gitignored).
 
 Usage::
 
-    python scripts/verify_v2_parity.py               # both presets, 2 workers
-    python scripts/verify_v2_parity.py --preset v200 # one preset
+    python scripts/verify_v2_parity.py                  # all presets, 2 workers
+    python scripts/verify_v2_parity.py --preset v2.1.0  # one preset
     python scripts/verify_v2_parity.py --compare-only
 """
 
@@ -43,7 +44,11 @@ from src.data.fx_loader import load_fx_for_fms  # noqa: E402
 from src.data.storage import StorageManager  # noqa: E402
 from src.engine.backtester import Backtester  # noqa: E402
 from src.engine.fms_cache import CachedFmsProvider  # noqa: E402
-from src.logic.champion_rules import PRESET_LEGACY_V125, PRESET_V200  # noqa: E402
+from src.logic.champion_rules import (  # noqa: E402
+    PRESET_LEGACY_V125,
+    PRESET_V200,
+    PRESET_V210,
+)
 from src.logic.fms_features import PRODUCTION_FORMULA_ID  # noqa: E402
 
 START = "2018-01-01"
@@ -54,6 +59,7 @@ CACHE_DIR = ROOT / "logs" / "fms_lab" / "stage3_prefilter" / "cache_pure"
 OUT_ROOT = ROOT / "logs" / "v2_parity"
 
 REFERENCES: Dict[str, Path] = {
+    PRESET_V210: ROOT / "logs" / "trailing_rearm" / "runs" / "T2__FIFO",
     PRESET_V200: ROOT / "logs" / "phase2_tuning" / "wave45" / "runs" / "full__W45D_P4_TrailMid",
     PRESET_LEGACY_V125: ROOT / "logs" / "final_gate_v113_vs_v125" / "runs" / "full__v125_prod",
 }
@@ -168,13 +174,21 @@ def compare_to_reference(preset: str, candidate_dir: Path) -> Dict[str, Any]:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="v2.0.0 bit-level parity gate")
-    parser.add_argument("--preset", choices=[PRESET_V200, PRESET_LEGACY_V125], default=None)
+    parser = argparse.ArgumentParser(description="Champion bit-level parity gate")
+    parser.add_argument(
+        "--preset",
+        choices=[PRESET_V210, PRESET_V200, PRESET_LEGACY_V125],
+        default=None,
+    )
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--compare-only", action="store_true")
     args = parser.parse_args(argv)
 
-    presets = [args.preset] if args.preset else [PRESET_V200, PRESET_LEGACY_V125]
+    presets = (
+        [args.preset]
+        if args.preset
+        else [PRESET_V210, PRESET_V200, PRESET_LEGACY_V125]
+    )
     OUT_ROOT.mkdir(parents=True, exist_ok=True)
     jobs = [Job(preset=p, out_dir=str(OUT_ROOT / p)) for p in presets]
 

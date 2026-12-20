@@ -1,9 +1,9 @@
-# 금융 모멘텀 전략 명세서 (일일 적립식 모델) — v2.0.0
+# 금융 모멘텀 전략 명세서 (일일 적립식 모델) — v2.1.0
 
-이 문서는 **BackTestMomentum 프로덕션 확정 전략 (`W45D_P4_TrailMid` 챔피언 · 2축 상태 모델 · v2.0.0)** 의 공식 규칙서(Single Source of Truth)입니다.  
-코드를 열지 않고 이 문서만 읽어도 전체 전략의 구조·상태전이·수치 규칙을 이해할 수 있도록 실제 구현(`src/logic/strategy.py`, `src/logic/champion_engine.py`, `src/logic/champion_rules.py`, `src/logic/universe.py`, `src/engine/backtester.py`)과 일치하게 작성되었습니다.
+이 문서는 **BackTestMomentum 프로덕션 확정 전략 (`W45D_P4_TrailMid` 챔피언 + T2 트레일 재무장 · 2축 상태 모델 · v2.1.0)** 의 공식 규칙서(Single Source of Truth)입니다.  
+코드를 열지 않고 이 문서만 읽어도 전체 전략의 구조·상태전이·수치 규칙을 이해할 수 있도록 실제 구현(`src/logic/strategy.py`, `src/logic/champion_engine.py`, `src/logic/trailing_rearm.py`, `src/logic/champion_rules.py`, `src/logic/universe.py`, `src/engine/backtester.py`)과 일치하게 작성되었습니다.
 
-`legacy_v125` 프리셋(`--strategy-preset legacy_v125`)은 v1.25.0 규칙(§6)을 비트 단위로 재현하며, 해당 규칙은 본 문서의 **부록 A** 에 보존합니다.
+`v2.0.0` 프리셋은 최초 발화 이후에도 다음 날 `+10%`만으로 다시 무장하는 **B0 다중 발화** 챔피언을 비트 단위로 동결합니다. `legacy_v125` 프리셋(`--strategy-preset legacy_v125`)은 v1.25.0 규칙(§6)을 비트 단위로 재현하며, 해당 규칙은 본 문서의 **부록 A** 에 보존합니다.
 
 ---
 
@@ -49,6 +49,16 @@
 | `IN` 최대 슬롯 | 25 | 25 |
 | `OUT` / Rescue 규칙 | `FMS ≥ 1.5` 자동 구조 폐지 · 통합 `readmit` | 동일 |
 | 상태 표현 | 2축 분리 모델 + 하위 호환 | 동일 |
+
+### 1.4 v2.0.0 → v2.1.0 변경 요약
+
+| 항목 | v2.0.0 (`W45D_P4_TrailMid` B0, 동결) | v2.1.0 프로덕션 (T2 재무장) |
+| :--- | :--- | :--- |
+| 최초 트레일 발화 | `+10%` 무장, `Low <= HWM×0.93`, `ceil(40%)`, 재매수 금지 | 동일 |
+| 부분 체결 후 재무장 | 다음 거래일 `직전 3일 중앙값 >= 평단×1.10`이면 즉시 재무장 | **`직전 3일 중앙값 > prev_hwm` AND `>= 평단×1.10`**. 중앙값이 `prev_hwm`과 같으면 재무장하지 않음 |
+| `prev_hwm` | 없음 | 발화 당일 트리거에 쓴 HWM. 재발화 시 그날 HWM으로 교체. 전량 청산 시 삭제 |
+| 비무장 중 HWM | 직전 3일 중앙값으로 추적 | 동일 (리셋 후 MED3 추적 유지) |
+| 트레일 후 추가 매수 | 전량 청산 전까지 금지 | 동일 |
 
 ---
 
@@ -197,10 +207,12 @@ stateDiagram-v2
 | 구분 | 발동 조건 | 체결 시점 및 가격 | 매도 수량 | 상태·슬롯 영향 |
 | :--- | :--- | :--- | :--- | :--- |
 | **하드스탑 (최우선)** | `Day T 종가(Close) <= 평단 × 0.88` (`-12%`) | **익일(T+1) 시가(Open)** | 보유 **전량 (100%)** | 당일 매수 차단 + **당일 `IN` 슬롯 즉시 반환** → 익일 체결 후 `OUT / WATCH`. (`OUT / SELL_*` 중에도 동일 적용) |
-| **트레일링 스탑** | ① **무장**: `직전일 3일 종가 중앙값 >= 평단 × 1.10` (`+10%`, 최초 매수일 이후 종가만 사용)<br>② **발동**: `Day T 장중 저가(Low) <= HWM × 0.93` (`-7%`) | **당일(T) 장중 즉시**<br>체결가: `min(Day T 시가, HWM × 0.93)` | **40% 반매도**<br>`min(shares, max(1, ceil(shares × 0.40)))` | 당일 매수 차단 + **재매수 잠금(`no_rebuy_after_trailing`)** + 체결 후 **HWM을 당일 기준 직전 3일 중앙값으로 리셋**.<br>- 잔여 > 0: 기존 `slot` 유지 (`IN/HOLD` 또는 `OUT/SELL_*`).<br>- 1주 전량 청산: `OUT / WATCH` + **당일 슬롯 즉시 반환**. |
+| **트레일링 스탑** | ① **최초 무장**: `직전일 3일 종가 중앙값 >= 평단 × 1.10` (`+10%`, 최초 매수일 이후 종가만 사용)<br>② **재무장 (v2.1.0 T2, 부분 체결 이후)**: `직전일 3일 종가 중앙값 > prev_hwm` **그리고** `>= 평단 × 1.10`. 중앙값이 `prev_hwm`과 **같으면 재무장하지 않음**<br>③ **발동**: 무장 상태에서 `Day T 장중 저가(Low) <= HWM × 0.93` (`-7%`) | **당일(T) 장중 즉시**<br>체결가: `min(Day T 시가, HWM × 0.93)` | **40% 반매도**<br>`min(shares, max(1, ceil(shares × 0.40)))` | 당일 매수 차단 + **재매수 잠금(`no_rebuy_after_trailing`)** + 체결 후 **그날 트리거 HWM을 `prev_hwm`에 저장**하고 **HWM을 당일 기준 직전 3일 중앙값으로 리셋**.<br>- 잔여 > 0: 기존 `slot` 유지. 비무장 동안에도 HWM은 MED3로 계속 추적. 전량 청산 전까지 추가 매수 금지.<br>- 1주 전량 청산: `OUT / WATCH` + **당일 슬롯 즉시 반환** + `prev_hwm`·트레일 상태 삭제. |
 
-- **HWM 갱신**: 트레일링 미발동(또는 잔여 수량 보유) 상태에서 `직전일 3일 종가 중앙값 > highest_3d_median`이면 HWM을 상향 갱신합니다.
-- **수치 예시 (트레일링)**: 평단 $100, 보유 10주. 직전 3일 종가 `[118, 120, 122]` → 중앙값 $120 (`>= $110` 무장, HWM = $120). 익일 트리거가 `$120 × 0.93 = $111.60`. 당일 장중 저가가 `$110`(시가 `$115`)을 찍으면 즉시 `4주`(`ceil(10 × 0.40)`)를 `$111.60`에 매도하고, 잔여 6주는 `IN / HOLD` 유지 + HWM 리셋 + 재매수 잠금.
+- **HWM 갱신**: 트레일링 미발동(또는 잔여 수량 보유) 상태에서 `직전일 3일 종가 중앙값 > highest_3d_median`이면 HWM을 상향 갱신합니다. T2 비무장 구간에서도 동일합니다.
+- **당일 재발화 없음**: 트레일 결정은 `get_orders`에서 한 번만 하고, 체결·HWM 리셋·`prev_hwm` 기록은 그 결정 이후에 수행합니다. 같은 날 다시 발화하지 않습니다.
+- **수치 예시 (트레일링)**: 평단 $100, 보유 10주. 직전 3일 종가 `[118, 120, 122]` → 중앙값 $120 (`>= $110` 무장, HWM = $120). 익일 트리거가 `$120 × 0.93 = $111.60`. 당일 장중 저가가 `$110`(시가 `$115`)을 찍으면 즉시 `4주`(`ceil(10 × 0.40)`)를 `$111.60`에 매도하고, 잔여 6주는 `IN / HOLD` 유지 + `prev_hwm = 120` + HWM 리셋 + 재매수 잠금. 이후 중앙값이 `$120`이면 재무장하지 않고, `$120`을 넘기면서 `$110` 이상일 때만 다시 무장합니다.
+- **`v2.0.0` 동결**: `--strategy-preset v2.0.0`은 부분 체결 다음 날 `+10%`만으로 재무장하는 B0 다중 발화입니다.
 
 ### 4.6 강제순환 (`force_liquidity`) — Group 1 / Group 2
 
@@ -244,12 +256,14 @@ stateDiagram-v2
 | :--- | :--- | :--- |
 | 2축 상태 모델·기본 엔진 (`legacy_v125`) | `src/logic/strategy.py` | `SlotStatus`, `ActionStatus`, `Position`, `position_state`, `StrategyEngine` (v1.25.0 동작 고정) |
 | 챔피언 규칙 정의 | `src/logic/champion_rules.py` | `ChampionRules`, 프리셋 해석 `resolve_strategy_preset` / `champion_rules_for` |
-| 챔피언 엔진 (v2.0.0) | `src/logic/champion_engine.py` | `ChampionStrategyEngine`, `build_strategy_engine`, `build_gate_index_series` |
+| 챔피언 엔진 (v2.0.0 B0 동결) | `src/logic/champion_engine.py` | `ChampionStrategyEngine`, `build_strategy_engine`, `build_gate_index_series` |
+| T2 재무장 엔진 (v2.1.0) | `src/logic/trailing_rearm.py` | `TrailingRearmStrategyEngine`. `Backtester`는 트레일 체결 후 `on_trailing_fill`을 호출 |
 | 이벤트 루프·체결·장부 | `src/engine/backtester.py` | `Backtester` (`strategy_preset` 주입, `holdings`·`status_events`에 `slot`/`action` + 레거시 `status` 병행 기록) |
 | 1차 유니버스 스크리너 | `src/logic/universe.py` | `UniverseSimulator`, L&I 정책 미러 (`src/logic/universe_policy.py`) |
 | FMS & Tradeable SSOT | `src/logic/fms_features.py`, `src/logic/tradeable.py` | Momentum v5 엄격 동기화 (`scripts/check_momentum_sync.py --strict-fms`) |
 | 챔피언 규칙 하니스 | `tests/test_v2_champion_rules.py` | (a)–(g) 규칙별 합성 픽스처 검증, 프리셋·CLI 계약 |
-| 비트 패리티 게이트 | `scripts/verify_v2_parity.py` | `v2.0.0` ↔ W45D 산출물, `legacy_v125` ↔ v1.25.0 최종게이트 산출물 (정확 일치) |
+| T2 재무장 하니스 | `tests/test_t2_trailing_rearm.py` | 최초 발화=B0, `prev_hwm`, 재무장, 비무장 HWM, 추가매수 금지, 전량청산, 당일 재발화 없음, 백테스터 체결 훅 |
+| 비트 패리티 게이트 | `scripts/verify_v2_parity.py` | `v2.1.0` ↔ Stage 1 `T2__FIFO`, `v2.0.0` ↔ W45D 산출물, `legacy_v125` ↔ v1.25.0 최종게이트 산출물 (정확 일치) |
 | 2축 모델·동등성 하니스 | `tests/test_two_axis_state_model.py` | 5개 상태 전수 검증 + `legacy_v125` 비트 동등성 회귀 |
 | 규칙·문서 하니스 | `tests/test_out_unified_replacement.py`, `tests/test_strategy_doc_parity.py`, `tests/test_n2_production_defaults.py` | 격리 Mock 검증 |
 | 레거시 v1.20 골든 호환 | `tests/harness/legacy_v120.py`, `tests/test_backtester_ledger.py` | 명시적 kwargs로만 v1.20 골든 재현 |
@@ -260,11 +274,12 @@ stateDiagram-v2
 
 | 프리셋 | 엔진 | 용도 |
 | :--- | :--- | :--- |
-| `v2.0.0` (기본) | `ChampionStrategyEngine` + `ChampionRules()` | 프로덕션 기본값. `run_simulation.bat`, 대시보드, 몬테카를로 모두 적용 |
+| `v2.1.0` (기본) | `TrailingRearmStrategyEngine` + `ChampionRules()` | 프로덕션 기본값. T2 재무장. `run_simulation.bat`, 대시보드, 몬테카를로 모두 적용 |
+| `v2.0.0` | `ChampionStrategyEngine` + `ChampionRules()` | 동결 B0 다중 발화 챔피언 (`--strategy-preset v2.0.0`) |
 | `legacy_v125` | `StrategyEngine` (변경 없음) | v1.25.0 규칙 재현. 최종 게이트 · 연구 재현용 (`--strategy-preset legacy_v125`) |
 
-- `ChampionStrategyEngine`은 `trailing_stop_mode='intraday_low'`, `unify_out_no_rescue=True`, `intraday_hard_stop_guard_pct=None` 계약에서만 구성됩니다. 이 외의 조합은 생성 시 `ValueError`로 거부합니다.
-- 연구용 노브(선적립, KRW 기준 스탑, FX 미국 슬롯 캡, 확인일 히스테리시스, 교체 버퍼, 최소 보유일, ATR 스탑, FMS 변동성 랭크·댐핑, 2일 주기 리밸런싱, 과열·변동성 진입 가드)는 v2.0.0에 **포함되지 않습니다**. 연구 코드는 `research/phase2_tuning/`에 보관됩니다.
+- 챔피언 엔진은 `trailing_stop_mode='intraday_low'`, `unify_out_no_rescue=True`, `intraday_hard_stop_guard_pct=None` 계약에서만 구성됩니다. 이 외의 조합은 생성 시 `ValueError`로 거부합니다.
+- 연구용 노브(선적립, KRW 기준 스탑, FX 미국 슬롯 캡, 확인일 히스테리시스, 교체 버퍼, 최소 보유일, ATR 스탑, FMS 변동성 랭크·댐핑, 2일 주기 리밸런싱, 과열·변동성 진입 가드)는 v2.0.0/v2.1.0에 **포함되지 않습니다**. 연구 코드는 `research/phase2_tuning/`에 보관됩니다. T1/T3/T4/T5와 AVG_COST는 `research/trailing_rearm/`에만 남습니다.
 
 ---
 
@@ -284,4 +299,4 @@ stateDiagram-v2
 | US 1차 사전필터 | 6개 조건 (§4.1) |
 | 상태 표현 | 2축 분리 모델 (`SlotStatus` × `ActionStatus`) + 하위 호환 |
 
-> 부록 A의 1차 규칙은 `legacy_v125` 프리셋에서만 적용되며, 본문(§1~§5)의 규칙과 충돌할 때 본문이 v2.0.0 기준입니다.
+> 부록 A의 1차 규칙은 `legacy_v125` 프리셋에서만 적용되며, 본문(§1~§5)의 규칙과 충돌할 때 본문이 v2.1.0 기준입니다.

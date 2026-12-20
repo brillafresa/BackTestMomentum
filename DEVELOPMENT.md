@@ -30,6 +30,7 @@ See **`HARNESS_RULES.md` §7** (SSOT). This repo has **no** `run_scan_batch.py`;
 | Tradeable / Filter_Status (MED3 rules) | Momentum v5.1.0 schema; pure FMS; MED3 downside | `pytest tests/test_tradeability_med3.py -q` |
 | New-entry Top20 + entry gate | Combined FMS rank; production `gate_none`; lab `gate_vol_cap` | `test_new_entry_top20.py`, `test_entry_gate.py`, `test_strategy_entry_gate.py` |
 | Hard / trailing stops | −12% hard; prior-day 3d Close median trail HWM; full trail frees slot | `test_trailing_stop_hwm.py`, `test_strategy_doc_parity.py`, `test_backtest_validity.py` |
+| v2.1.0 T2 trailing rearm | First fire = B0; `prev_hwm` strict breakout +10%; Backtester fill hook; v2.0.0 stays B0 | `pytest tests/test_t2_trailing_rearm.py tests/test_v2_champion_rules.py -q`; parity `python scripts/verify_v2_parity.py --workers 2` |
 | Zero-budget BUY guard | `tv<=0` must not emit/fill 1-share (+90k) buys | `test_zero_budget_buy.py` |
 | Audit parity pack | slots/hard-stop, Group1 all-ACCUM, SELL≥1, −999, rescue pending, trail post-entry | `test_audit_parity_fixes.py` |
 | Rescue P2-only FMS≥1.5 | trend_exit LIQ→ACCUM; P3 force_liquidity never; then §3.B cuts | `test_strategy_doc_parity.py`, `test_trend_exit_gate.py` |
